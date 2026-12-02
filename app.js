@@ -254,7 +254,8 @@ const LAKE_FIRST={"Johanna":1,"Nokomis":1,"Phalen":1};  // official names read "
 function lakeTitle(l){if(l.title)return l.title;return /^Bde /.test(l.name)?l.name:(LAKE_FIRST[l.name]?"Lake "+l.name:l.name+" Lake");}
 function pip(x,y,r){let ins=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const xi=r[i][0],yi=r[i][1],xj=r[j][0],yj=r[j][1];if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))ins=!ins;}return ins;}
 function depthAt(x,y){let best=null;for(const l of levels){if(l.rings.some(r=>pip(x,y,r)))best=l.d;}return best;}
-function band(d){if(d===null)return null;const i=levels.findIndex(l=>l.d===d);return i<levels.length-1?`${d}–${levels[i+1].d} ft`:`${d}+ ft`;}
+// a lake with only a shoreline (no DNR depth contours) has one level: no band to give, so depth stays blank
+function band(d){if(d===null||levels.length<2)return null;const i=levels.findIndex(l=>l.d===d);return i<levels.length-1?`${d}–${levels[i+1].d} ft`:`${d}+ ft`;}
 function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
 /* GPS <-> map. Each map file carries the projection used to draw it (same math as build-maps.ps1):
    east-west degrees are shortened by cos(latitude), then everything is scaled to pixels per km. */
