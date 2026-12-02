@@ -46,7 +46,7 @@ button{-webkit-user-select:none;user-select:none}
 .lakerow em{grid-column:2;grid-row:1 / span 2;align-self:center;font:800 .7rem var(--font-body);font-style:normal;color:#127C75}
 .lakerow[aria-pressed="true"]{border-color:#1FA39A;background:#E0F4F1}
 .hint{position:absolute;left:50%;top:48px;transform:translateX(-50%);background:#1E2A3A;color:#fff;font-size:.75rem;font-weight:700;padding:6px 12px;border-radius:999px;white-space:nowrap;pointer-events:none}
-.tabs{display:grid;grid-template-columns:repeat(3,1fr);background:#fff;border-top:2px solid #E4F2F1;padding:6px max(6px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 6px) max(6px,env(safe-area-inset-left,0px))}
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:2px solid #E4F2F1;padding:6px max(6px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 6px) max(6px,env(safe-area-inset-left,0px))}
 .tab{border:0;background:none;font:700 .74rem var(--font-body);color:#6A7A88;display:grid;justify-items:center;gap:2px;padding:6px 0;cursor:pointer;border-radius:12px}
 .tab svg{width:24px;height:24px}
 .tab[aria-selected="true"]{color:#127C75;background:#E4F2F1}
@@ -194,3 +194,24 @@ button{-webkit-user-select:none;user-select:none}
 .swatch.add{border-style:dashed;border-color:#1FA39A;color:#127C75}
 .swatch.add i{background:repeating-linear-gradient(45deg,#E0F4F1 0 4px,#fff 4px 8px)}
 @media (min-width:761px){html,body{background:#E4F2F1}}
+/* ===== season counter ===== */
+.view-count{overflow-y:auto;background:#F4F9F9;padding:12px 12px 20px}
+.tally-total{background:#1E2A3A;color:#fff;border-radius:20px;padding:14px 16px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 12px;margin-bottom:12px}
+.tally-total small{font:800 .7rem var(--font-body);letter-spacing:.1em;text-transform:uppercase;color:#9ED9D3}
+.tally-total b{font:700 3rem/1 var(--font-display);grid-row:1 / span 2;grid-column:2}
+.tally-total span{font:600 1.05rem var(--font-display)}
+.tally-total em{grid-column:1 / span 2;font:700 .74rem var(--font-body);font-style:normal;color:#C9D6DA}
+.tally-row{background:#fff;border:2px solid #E4F2F1;border-radius:18px;padding:8px 10px;display:grid;grid-template-columns:76px 1fr auto;align-items:center;gap:8px;margin-bottom:8px}
+.tally-row svg.fish{width:76px;height:38px}
+.tally-row .nm{font:600 1.05rem var(--font-display);line-height:1.1;min-width:0}
+.tally-row .nm small{display:block;font:700 .68rem var(--font-body);color:#6A7A88}
+.tally-ctl{display:grid;grid-template-columns:52px 46px 52px;align-items:center;justify-items:center}
+.tbtn{width:52px;height:52px;border-radius:16px;border:0;font:700 1.7rem/1 var(--font-display);cursor:pointer;display:grid;place-items:center;padding:0}
+.tbtn.minus{background:#EEF6F6;color:#1E2A3A}
+.tbtn.plus{background:#1FA39A;color:#fff;box-shadow:0 3px 0 #127C75}
+.tbtn.plus:active{transform:translateY(2px);box-shadow:0 1px 0 #127C75}
+.tbtn[disabled]{opacity:.35}
+.tnum{font:700 1.6rem/1 var(--font-display);color:#1E2A3A;min-width:46px;text-align:center}
+.tnum.bump{animation:bump .25s ease-out}
+@keyframes bump{50%{transform:scale(1.3);color:#EF5A3C}}
+.tally-note{font-size:.76rem;color:#6A7A88;line-height:1.4;padding:4px 4px 0}

@@ -620,14 +620,48 @@ function renderLog(){
   v.querySelectorAll(".logfilter .chip").forEach(b=>b.addEventListener("click",()=>{logFilter=b.dataset.f;renderLog();}));
   v.querySelectorAll(".logitem").forEach(b=>b.addEventListener("click",()=>{showTab("map");showDetail(b.dataset.id);}));
 }
+/* ---------- season counter ---------- */
+/* A quick tally of every fish caught this winter, separate from the pins (pins are for patterns).
+   A season runs July 1 to June 30, so one winter never splits across New Year's. Each season is its
+   own record ("tally-2026-27"), so last winter's numbers stay on the phone when a new one starts.
+   Every tap is also kept as a small event (time, species, +1/-1, lake) for future charts. */
+const TALLY=[["Bluegill","Bluegill"],["Crappie","Black Crappie"],["Bass","Largemouth Bass"],["Pike","Northern Pike"],["Walleye","Walleye"],["Muskie","Muskellunge"],["Perch","Yellow Perch"],["Other","Other"]];
+function seasonOf(d=new Date()){const y=d.getFullYear(),s=d.getMonth()>=6?y:y-1,e=String(s+1).slice(2);return{key:`${s}-${e}`,label:`Winter ${s}–${e}`};}
+let tallySeason=seasonOf(),tally=(await kvGet("tally-"+tallySeason.key))||{counts:{},events:[]};
+async function tallyFresh(){const s=seasonOf();if(s.key!==tallySeason.key){tallySeason=s;tally=(await kvGet("tally-"+s.key))||{counts:{},events:[]};}}
+const tallyTotal=()=>TALLY.reduce((n,[k])=>n+(tally.counts[k]||0),0);
+async function renderCount(){
+  await tallyFresh();
+  const v=$("#viewCount"),tot=tallyTotal();
+  v.innerHTML=`<div class="tally-total"><small>Season total</small><span>${tallySeason.label}</span><b id="tTotal">${tot}</b><em>Every fish this winter, all lakes</em></div>`+
+   TALLY.map(([k,art])=>{const n=tally.counts[k]||0;return `<div class="tally-row" data-k="${k}">${fishSVG(art).replace("<svg",'<svg class="fish"')}<span class="nm">${k}</span><span class="tally-ctl"><button class="tbtn minus" type="button" aria-label="One less ${k}"${n?"":" disabled"}>&minus;</button><span class="tnum" aria-live="polite">${n}</span><button class="tbtn plus" type="button" aria-label="One more ${k}">+</button></span></div>`;}).join("")+
+   `<p class="tally-note">The counter is separate from your pins: tap + for every fish, and drop a pin only when you want to remember the pattern. Counts are saved on this phone and start fresh each July 1.</p>`;
+  v.querySelectorAll(".tally-row").forEach(row=>{
+    const k=row.dataset.k;
+    row.querySelector(".plus").addEventListener("click",()=>tallyTap(row,k,1));
+    row.querySelector(".minus").addEventListener("click",()=>tallyTap(row,k,-1));
+  });
+}
+async function tallyTap(row,k,d){
+  if(seasonOf().key!==tallySeason.key){await renderCount();return;}
+  const n=Math.max(0,(tally.counts[k]||0)+d);if(n===(tally.counts[k]||0))return;
+  tally.counts[k]=n;tally.events.push({t:new Date().toISOString(),sp:k,d,lake:cur&&cur.id});
+  kvSet("tally-"+tallySeason.key,tally);askPersist();
+  const num=row.querySelector(".tnum");num.textContent=n;num.classList.remove("bump");void num.offsetWidth;num.classList.add("bump");
+  row.querySelector(".minus").disabled=!n;$("#tTotal").textContent=tallyTotal();
+  if(navigator.vibrate)navigator.vibrate(12);
+}
+
 function showTab(t){
-  $("#viewMap").hidden=t!=="map";$("#viewLog").hidden=t!=="log";
-  $("#tabMap").setAttribute("aria-selected",t==="map");$("#tabLog").setAttribute("aria-selected",t==="log");
+  $("#viewMap").hidden=t!=="map";$("#viewLog").hidden=t!=="log";$("#viewCount").hidden=t!=="count";
+  $("#tabMap").setAttribute("aria-selected",t==="map");$("#tabLog").setAttribute("aria-selected",t==="log");$("#tabCount").setAttribute("aria-selected",t==="count");
   if(t==="log"){closeSheetIfOpen();renderLog();}
+  if(t==="count"){closeSheetIfOpen();closeDetail();renderCount();}
 }
 function closeSheetIfOpen(){if(adjust){if(adjust.kind==="new")adjust.target.opened=false;cancelAdjust();} if(draft)cancelSheet();}
 $("#tabMap").addEventListener("click",()=>showTab("map"));
 $("#tabLog").addEventListener("click",()=>showTab("log"));
+$("#tabCount").addEventListener("click",()=>showTab("count"));
 
 /* ---------- map events ---------- */
 /* One-finger drag pans the map (or nudges the pin in adjust mode), two fingers pinch-zoom,
