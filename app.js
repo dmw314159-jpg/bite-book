@@ -614,7 +614,7 @@ let logFilter="All";
 function renderLog(){
   const v=$("#viewLog");const mine=catches.filter(c=>c.lakeId===cur.id);const sp=["All",...new Set(mine.map(c=>c.species))];
   const list=mine.slice().reverse().filter(c=>logFilter==="All"||c.species===logFilter);
-  v.innerHTML=`<div class="logtop"><b>${escapeHTML(lakeTitle(cur))}</b><button class="linkbtn" type="button" id="bBackup">Back up all lakes (CSV)</button></div><div class="logfilter">${sp.map(s=>`<button class="chip" type="button" aria-pressed="${s===logFilter}" data-f="${escapeHTML(s)}">${escapeHTML(s)}</button>`).join("")}</div>`+
+  v.innerHTML=`<div class="logtop"><b>${escapeHTML(lakeTitle(cur))}</b><button class="linkbtn" type="button" id="bBackup">Back up pins and counts (CSV)</button></div><div class="logfilter">${sp.map(s=>`<button class="chip" type="button" aria-pressed="${s===logFilter}" data-f="${escapeHTML(s)}">${escapeHTML(s)}</button>`).join("")}</div>`+
    list.map(c=>`<button class="logitem" type="button" data-id="${c.id}">${fishSVG(c.species)}<span><b>${escapeHTML(c.species)}${escapeHTML(sizeText(c))}</b></span><span class="l2">${escapeHTML(c.lure?lureText(c):"No lure noted")}<br>${escapeHTML([c.struct.join(", "),c.depthTyped?c.depthTyped+" ft":(c.band?"~"+c.band:"")].filter(Boolean).join(" · "))}<br>${timeLabel(c.createdAt)}</span></button>`).join("")+(list.length?"":`<p class="empty-row" style="padding:12px 4px">No catches on ${escapeHTML(lakeTitle(cur))} yet. Drop a pin on the map to log one.</p>`);
   v.querySelector("#bBackup").addEventListener("click",exportCSV);
   v.querySelectorAll(".logfilter .chip").forEach(b=>b.addEventListener("click",()=>{logFilter=b.dataset.f;renderLog();}));
@@ -635,7 +635,7 @@ async function renderCount(){
   const v=$("#viewCount"),tot=tallyTotal();
   v.innerHTML=`<div class="tally-total"><small>Season total</small><span>${tallySeason.label}</span><b id="tTotal">${tot}</b><em>Every fish this winter, all lakes</em></div>`+
    TALLY.map(([k,art])=>{const n=tally.counts[k]||0;return `<div class="tally-row" data-k="${k}">${fishSVG(art).replace("<svg",'<svg class="fish"')}<span class="nm">${k}</span><span class="tally-ctl"><button class="tbtn minus" type="button" aria-label="One less ${k}"${n?"":" disabled"}>&minus;</button><span class="tnum" aria-live="polite">${n}</span><button class="tbtn plus" type="button" aria-label="One more ${k}">+</button></span></div>`;}).join("")+
-   `<p class="tally-note">The counter is separate from your pins: tap + for every fish, and drop a pin only when you want to remember the pattern. Counts are saved on this phone and start fresh each July 1.</p>`;
+   `<p class="tally-note">The counter is separate from your pins: tap + for every fish, and drop a pin only when you want to remember the pattern. Counts are saved on this phone and start fresh each July 1. The backup button on the Log tab includes them.</p>`;
   v.querySelectorAll(".tally-row").forEach(row=>{
     const k=row.dataset.k;
     row.querySelector(".plus").addEventListener("click",()=>tallyTap(row,k,1));
@@ -741,14 +741,34 @@ $("#gpsBtn").addEventListener("click",()=>{
 function csvCell(v){v=v==null?"":String(v);return /[",\r\n]/.test(v)?`"${v.replace(/"/g,'""')}"`:v;}
 const pad=n=>String(n).padStart(2,"0");
 function localDate(d){return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;}
+/* One file, three blocks stacked top to bottom with a blank row between:
+   1) pins (same columns as always, so row 1 is still the header Excel expects),
+   2) season counts, every season on the phone with a total line each,
+   3) every counter tap (time, species, +1/-1, lake), the detail behind the counts. */
 async function exportCSV(){
-  if(!catches.length){toast("Nothing to back up yet");return;}
+  const keys=(await req("kv","readonly",s=>s.getAllKeys()).catch(()=>[])).filter(k=>/^tally-\d{4}-\d{2}$/.test(k)).sort();
+  const seasons=[];for(const k of keys){const t=await kvGet(k);if(t&&t.counts)seasons.push({key:k.slice(6),t});}
+  const anyCount=seasons.some(s=>Object.values(s.t.counts).some(n=>n>0)||(s.t.events||[]).length);
+  if(!catches.length&&!anyCount){toast("Nothing to back up yet");return;}
   const head=["Date","Time","Lake","DNR ID","Species","Length (in)","Weight (lb)","Lure type","Lure version","Color","Structure","Bottom","Depth (ft)","Depth source","Latitude","Longitude","GPS accuracy (ft)","Notes","Logged at","Edited at","ID"];
   const rows=catches.slice().sort((a,b)=>(a.createdAt||"").localeCompare(b.createdAt||"")).map(c=>{const d=new Date(c.createdAt);return[
     localDate(d),`${pad(d.getHours())}:${pad(d.getMinutes())}`,c.lakeName||c.lakeId,c.lakeId,c.species,c.len,c.wt,c.lure,c.variant,c.color,(c.struct||[]).join("; "),c.bottom,
     // "10 to 15", not "10-15": Excel would read 10-15 as the date October 15
     c.depthTyped||(c.band||"").replace(" ft","").replace("–"," to "),c.depthTyped?"You":(c.band?"DNR map":""),c.lat,c.lon,c.gps?Math.round(c.gps.acc*3.281):"",c.notes,c.createdAt,c.updatedAt||"",c.id];});
-  const csv="﻿"+[head,...rows].map(r=>r.map(csvCell).join(",")).join("\r\n");
+  const out=[head,...rows];
+  if(anyCount){
+    const lakeName=id=>{const l=(LAKES||[]).find(l=>l.id===id);return l?lakeTitle(l):(id||"");};
+    const label=k=>`Winter ${k.slice(0,4)}–${k.slice(5)}`;
+    out.push([],["SEASON COUNTS"],["Season","Species","Count"]);
+    for(const s of seasons){
+      const names=[...TALLY.map(([k])=>k),...Object.keys(s.t.counts).filter(k=>!TALLY.some(([n])=>n===k))];
+      names.forEach(k=>out.push([label(s.key),k,s.t.counts[k]||0]));
+      out.push([label(s.key),"Total",names.reduce((n,k)=>n+(s.t.counts[k]||0),0)]);
+    }
+    out.push([],["COUNTER TAPS"],["Date","Time","Season","Species","Change","Lake","DNR ID"]);
+    for(const s of seasons)for(const e of (s.t.events||[])){const d=new Date(e.t);out.push([localDate(d),`${pad(d.getHours())}:${pad(d.getMinutes())}`,label(s.key),e.sp,e.d>0?1:-1,lakeName(e.lake),e.lake||""]);}
+  }
+  const csv="﻿"+out.map(r=>r.map(csvCell).join(",")).join("\r\n");
   const name=`bite-book-${localDate(new Date())}.csv`, file=new File([csv],name,{type:"text/csv"});
   // iPhone: the share sheet lets you save it to Files, AirDrop it, or email it to yourself
   if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:"Bite Book backup"});return;}catch(e){if(e.name==="AbortError")return;}}
@@ -766,7 +786,7 @@ function openInfo(){
   <div class="sheet-body info">
     <p>Everything you log saves on this iPhone the moment you tap Save, and it all works with no signal.</p>
     <p><b>Google Sheet sync comes in the next update.</b> Until then, back up now and then: the button below makes a spreadsheet file you can save to Files or email to yourself.</p>
-    <button class="btn btn-save" type="button" id="iCsv">Back up all catches (CSV)</button>
+    <button class="btn btn-save" type="button" id="iCsv">Back up pins and counts (CSV)</button>
     <p id="iStore" class="muted">Checking storage…</p>
     ${standalone?"":`<p class="warn"><b>You're in Safari, not the app.</b> Tap Share, then "Add to Home Screen", and always open Bite Book from that icon. Catches logged here in Safari stay in Safari.</p>`}
     <p class="muted">Bite Book ${escapeHTML(APP_VERSION)}</p>
