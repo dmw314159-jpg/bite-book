@@ -1,0 +1,16 @@
+{
+  "name": "Bite Book",
+  "short_name": "Bite Book",
+  "description": "Ice-fishing catch log: drop a pin on a cartoon lake map and log the fish, lure, and structure.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1FA39A",
+  "theme_color": "#1FA39A",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,784 @@
+/* Bite Book: ice-fishing catch log for iPhone (home-screen web app).
+   Phase 1: cartoon lake maps, tap or GPS pins with thumb fine-tuning and zoom, the catch form,
+   on-phone storage, log list, edit/move/delete, and a CSV backup.
+   Data files (rebuilt by ../build-app.ps1):
+     data/lakes.json        cartoon maps made from DNR depth contours, with the numbers to place a GPS fix
+     data/tackle-seed.json  Devin's tackle list; copied onto the phone on first run, then edited there */
+(async function(){
+"use strict";
+const NAVY="#1E2A3A";
+const $=s=>document.querySelector(s);
+let uid=0;
+const APP_VERSION=document.documentElement.dataset.version||"dev";
+
+/* ---------- data ---------- */
+/* Your Bite Book tackle list (Ice App/tackle-seed.json, injected at build time).
+   Order is category > version > color. A version with no colors skips the color step. */
+// filled in once the data loads (see "Tackle list" below); CATS is the picker's working copy
+let CATS=[], REVIEW=new Set();
+// colors your photo notes said might be wrong, keyed "version|color"; marked with a ? until renamed or confirmed
+const DEFAULT_REVIEW=["Rattle Spoons|Green/Orange","Rattle Spoons|White/Pink","Rattle Baits|Clear/Ghost","Rattle Baits|Red/Orange"];
+const catBy=n=>CATS.find(c=>c.name===n);
+const subBy=(c,s)=>{const k=catBy(c);return k?k.subs.find(x=>x.name===s)||null:null;};
+const firstColor=k=>{const s=k.subs.find(x=>x.colors.length);return s?s.colors[0]:null;};
+// which drawing a category uses, by keyword, so a renamed or new category still gets a sensible picture
+function kindOf(cat){const s=(cat||"").toLowerCase();if(/rap/.test(s))return"rap";if(/lipless|crank|trap/.test(s))return"lipless";if(/spoon/.test(s))return"spoon";if(/live|bait/.test(s))return"live";if(/jig/.test(s))return"jig";return"spoon";}
+
+/* Color names -> drawing colors. Reads the words in a name like "Gold Fish Scale/Copper" or
+   "Chartreuse/Black Spots (Frog)": color words become body/back/belly, and pattern words
+   (spots, dots, tiger, stripe, hammered, glow, glitter, scale, red head, tail, spinner blade) add details. */
+const HUE={"hot pink":"#EC4F8E",chrome:"#C9D6DA",silver:"#C9D6DA",gold:"#E8B23A",brass:"#CDA545",copper:"#C8693A",bronze:"#A8743A",brown:"#8A5A3A",amber:"#E0A040",red:"#D93A2E",purple:"#8A5BB8",pink:"#F59AB5",white:"#F7F6F0",chartreuse:"#C6DB2E",black:"#1E2A3A",yellow:"#F6D33A",orange:"#F28A3C",green:"#4F9A55",blue:"#3B7FC4",clear:"#E3ECEF",ghost:"#E3ECEF",glow:"#E6F9C8"};
+const HUEKEYS=Object.keys(HUE).sort((a,b)=>b.length-a.length);
+const PRESET={firetiger:{a:"#9CCB3B",b:"#2F6E3A",c:"#F28A3C",stripe:NAVY},perch:{a:"#F2C23C",b:"#2F5D50",c:"#FCE9B0",stripe:"#2F5D50"},"blue shiner":{a:"#B9D3EA",b:"#3B6FA4",c:"#F4F8F9"},"rainbow trout":{a:"#E8B23A",b:"#4F9A55",c:"#F59AB5",spot:NAVY},"mixed colors":{a:"#F59AB5",b:"#C6DB2E",c:"#F28A3C"}};
+function mix(hex,t){const n=parseInt(hex.slice(1),16),r=n>>16,g=n>>8&255,b=n&255,to=t<0?0:255,k=Math.abs(t);const f=v=>Math.round(v+(to-v)*k).toString(16).padStart(2,"0");return"#"+f(r)+f(g)+f(b);}
+const colorCache={};
+function lureColor(name){
+  if(!name)return{a:"#E8B23A",b:"#B07A18",c:"#FFEDB5"};
+  if(colorCache[name])return colorCache[name];
+  let s=" "+name.toLowerCase().replace(/\(.*?\)/g," ").replace(/[\/\-]/g," / ")+" ";
+  const o={};let m;
+  const take=re=>{const r=s.match(re);if(r)s=s.replace(r[0]," ");return r;};
+  let preset=null;for(const p in PRESET){if(s.includes(p)){preset=PRESET[p];s=s.replace(p," ");break;}}
+  if(take(/\bwith spinner blade\b|\bspinner blade\b/))o.blade=true;
+  if(take(/\bhammered\b/))o.hammer=true;
+  if(take(/\b(holographic|glitter)\b/))o.sparkle=true;
+  if(take(/\bfish scale\b|\bscale\b/))o.scale=true;
+  if((m=take(/\b(hot pink|[a-z]+) (?:spots?|dots)\b/)))o.spot=m[1]==="color"?"multi":(HUE[m[1]]||NAVY);
+  if((m=take(/\b([a-z]+) head\b/)))o.head=HUE[m[1]];
+  if((m=take(/\b([a-z]+) tail\b/)))o.tail=HUE[m[1]];
+  if((m=s.match(/\b(?:([a-z]+) )?(?:tiger|stripe)\b/))){
+    const before=m[1]&&HUE[m[1]]?m[1]:null, earlier=HUEKEYS.some(k=>s.slice(0,m.index).includes(" "+k+" "));
+    if(before&&earlier){o.stripe=HUE[before];s=s.replace(m[0]," ");}else{o.stripe=NAVY;s=s.replace(/\b(tiger|stripe)\b/," ");}
+  }
+  if(/\bglow\b/.test(s))o.glow=true;
+  if(/\b(clear|ghost)\b/.test(s))o.clear=true;
+  s=s.replace(/\b(plastic|marabou|with|large)\b/g," ");
+  // color words in reading order; "glow" only counts as a color when it's on its own (Black/Glow)
+  const cols=[];const parts=s.split("/");
+  parts.forEach(part=>{const found=[];let rest=" "+part+" ";
+    HUEKEYS.forEach(k=>{let i=rest.indexOf(" "+k+" ");while(i>=0){found.push([i,k]);rest=rest.slice(0,i+1)+" ".repeat(k.length)+rest.slice(i+1+k.length);i=rest.indexOf(" "+k+" ");}});
+    found.sort((x,y)=>x[0]-y[0]);let keys=found.map(f=>f[1]);
+    if(keys.length>1)keys=keys.filter(k=>k!=="glow");
+    keys.forEach(k=>cols.push(HUE[k]));});
+  let a,b,c;
+  if(preset&&!cols.length){a=preset.a;b=preset.b;c=preset.c;}
+  else{a=cols[0]||(preset?preset.a:"#E8B23A");b=cols[1]&&cols[1]!==a?cols[1]:mix(a,a===HUE.white?-.18:-.35);c=cols[2]||mix(a,.55);}
+  if(preset){if(preset.stripe&&!o.stripe)o.stripe=preset.stripe;if(preset.spot&&!o.spot)o.spot=preset.spot;}
+  return colorCache[name]=Object.assign({a,b,c},o);
+}
+const MULTI=["#EF5A3C","#1FA39A","#F6D33A","#3B7FC4","#F59AB5"];
+// pattern details laid over a lure body, kept inside an ellipse (cx,cy,rx,ry) so nothing spills off the drawing
+function deco(c,cx,cy,rx,ry){
+  let g="";
+  if(c.scale){for(let r=0;r<2;r++)for(let i=0;i<4;i++){const x=cx-rx*.6+i*rx*.38+(r?rx*.19:0),y=cy-ry*.25+r*ry*.42;g+=`<path d="M${x-2.4} ${y} q2.4 2.6 4.8 0" fill="none" stroke="${c.b}" stroke-width="1" opacity=".7"/>`;}}
+  if(c.hammer){[[-.5,-.2],[-.15,.3],[.15,-.3],[.45,.1],[-.3,.05],[.25,.4]].forEach(p=>g+=`<ellipse cx="${cx+p[0]*rx}" cy="${cy+p[1]*ry}" rx="${rx*.11}" ry="${ry*.16}" fill="#fff" opacity=".38"/>`);}
+  if(c.stripe){[-.45,-.15,.15,.45].forEach(t=>g+=`<path d="M${cx+t*rx} ${cy-ry*.75} q${-rx*.06} ${ry*.5} 0 ${ry*.95}" fill="none" stroke="${c.stripe}" stroke-width="${Math.max(1.6,rx*.1)}" stroke-linecap="round" opacity=".85"/>`);}
+  if(c.spot){[[-.5,-.15],[-.2,.35],[.08,-.35],[.35,.2],[.55,-.12],[-.02,.08],[.25,-.02]].forEach((p,i)=>g+=`<circle cx="${cx+p[0]*rx}" cy="${cy+p[1]*ry}" r="${Math.max(1.1,Math.min(rx,ry)*.17)}" fill="${c.spot==="multi"?MULTI[i%MULTI.length]:c.spot}"/>`);}
+  if(c.sparkle){[[-.45,-.25],[-.1,.3],[.2,-.3],[.5,.15],[.05,0]].forEach(p=>{const x=cx+p[0]*rx,y=cy+p[1]*ry;g+=`<path d="M${x} ${y-2.2} L${x+.6} ${y-.6} L${x+2.2} ${y} L${x+.6} ${y+.6} L${x} ${y+2.2} L${x-.6} ${y+.6} L${x-2.2} ${y} L${x-.6} ${y-.6}Z" fill="#fff" opacity=".95"/>`;});}
+  return g;
+}
+function swatchStyle(c){
+  const L=[];
+  if(c.spot){const sc=i=>c.spot==="multi"?MULTI[i]:c.spot;[[30,32],[66,42],[42,70],[70,74]].forEach((p,i)=>L.push(`radial-gradient(circle at ${p[0]}% ${p[1]}%,${sc(i)} 0 3px,transparent 3.6px)`));}
+  if(c.sparkle||c.hammer)[[28,40],[60,28],[50,66],[74,58]].forEach(p=>L.push(`radial-gradient(circle at ${p[0]}% ${p[1]}%,rgba(255,255,255,.9) 0 1.5px,transparent 2.2px)`));
+  if(c.stripe)L.push(`repeating-linear-gradient(100deg,transparent 0 6px,${c.stripe} 6px 9px)`);
+  if(c.head)L.push(`linear-gradient(90deg,${c.head} 0 30%,transparent 30%)`);
+  L.push(`linear-gradient(135deg,${c.a} 0 45%,${c.b} 45% 62%,${c.tail||c.c} 62%)`);
+  return `background:${L.join(",")};${c.glow?"box-shadow:0 0 0 3px #E2FFB0,0 0 10px 3px #CFFF8A;":""}${c.clear?"opacity:.6;":""}`;
+}
+const STRUCT=["Drop-off / break","Weed edge","Weed bed","Point","Hump","Inside turn","Flat","Basin","Rock pile","Suspended"];
+const BOTTOM=["Mud","Sand","Gravel","Rock","Weeds"];
+const FISH={
+ "Walleye":{body:"#C2A552",back:"#7C7038",belly:"#F1E6BC",fin:"#A88D3E",tail:"#C2A552",pat:"walleye"},
+ "Yellow Perch":{body:"#F2C23C",back:"#C99A1E",belly:"#FCEBB8",fin:"#EF5A3C",tail:"#E9B034",pat:"perch"},
+ "Black Crappie":{body:"#D7EAE7",back:"#5E7C82",belly:"#F5FAF9",fin:"#3C5961",tail:"#AFC9C6",pat:"crappie"},
+ "Bluegill":{body:"#2E9C8F",back:"#1E6F69",belly:"#F28A3C",fin:"#1E6F69",tail:"#2E9C8F",pat:"bluegill"},
+ "Northern Pike":{body:"#5F9B5C",back:"#3F7340",belly:"#EAF1D2",fin:"#EF7A4C",tail:"#5F9B5C",pat:"pike"},
+ "Largemouth Bass":{body:"#7FAE62",back:"#4F7A3E",belly:"#EEF2D9",fin:"#6A9450",tail:"#7FAE62",pat:"bass"},
+ "Pumpkinseed":{body:"#F0A13A",back:"#C47A20",belly:"#F8D872",fin:"#1FA39A",tail:"#E8963A",pat:"pumpkin"},
+ "Tiger Muskie":{body:"#CBD9A6",back:"#8FA46A",belly:"#F3F6E3",fin:"#EF7A4C",tail:"#CBD9A6",pat:"tiger"},
+ "Smallmouth Bass":{body:"#B58A4C",back:"#7A5A2E",belly:"#EFE2C4",fin:"#9C7440",tail:"#B58A4C",pat:"smallie"},
+ "Muskellunge":{body:"#B9C79A",back:"#7D8E5E",belly:"#F1F3E2",fin:"#C9744A",tail:"#B9C79A",pat:"musky"},
+ "Other":{body:"#AFC4CC",back:"#7E95A0",belly:"#EEF4F6",fin:"#7E95A0",tail:"#AFC4CC",pat:"none"},
+ "No bite":{skunk:true}
+};
+// species offered = that lake's DNR survey list, mapped to the drawings we have, plus Other and No bite
+const DNRMAP={"walleye":"Walleye","yellow perch":"Yellow Perch","black crappie":"Black Crappie","bluegill":"Bluegill","northern pike":"Northern Pike","largemouth bass":"Largemouth Bass","smallmouth bass":"Smallmouth Bass","pumpkinseed":"Pumpkinseed","muskellunge":"Muskellunge","tiger muskellunge":"Tiger Muskie"};
+const ORDER=["Walleye","Yellow Perch","Black Crappie","Bluegill","Northern Pike","Largemouth Bass","Smallmouth Bass","Pumpkinseed","Muskellunge","Tiger Muskie"];
+function speciesFor(lake){const dnr=(lake.species||[]).map(s=>s.trim());return ORDER.filter(s=>dnr.some(d=>DNRMAP[d]===s)).concat(["Other","No bite"]);}
+
+/* ---------- drawings ---------- */
+function treble(x,y){return `<g class="hk"><circle cx="${x}" cy="${y}" r="1.8"/><path d="M${x} ${y+1.8}v5"/><path d="M${x} ${y+6.8}q-1 5-5 4.5q-2-.4-1.6-2.6"/><path d="M${x} ${y+6.8}q1 5 5 4.5q2-.4 1.6-2.6"/></g>`}
+function eye(x,y,r){r=r||3.2;return `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff"/><circle cx="${x+.5}" cy="${y}" r="${r*.55}" fill="${NAVY}"/>`}
+function lureSVG(cat,sub,colorName){
+  const kind=kindOf(cat), v=(sub||"").toLowerCase(), c=lureColor(colorName); let g="";
+  const halo=(cx,cy,rx,ry)=>c.glow?`<ellipse cx="${cx}" cy="${cy}" rx="${rx+4}" ry="${ry+4}" fill="#DFFFA8" opacity=".75"/>`:"";
+  const op=c.clear?` opacity=".6"`:"";
+  if(kind==="spoon"){
+    const [rx,ry]=/slab/.test(v)?[33,8]:/rattle/.test(v)?[28,11]:/cast|jigging/.test(v)?[31,9.5]:/flutter/.test(v)?[30,13]:[30,12], cx=48, cy=22;
+    const body=`M${cx-rx} ${cy} C${cx-rx} ${cy-ry*1.15} ${cx+rx*.6} ${cy-ry*1.25} ${cx+rx} ${cy} C${cx+rx*.6} ${cy+ry*1.25} ${cx-rx} ${cy+ry*1.15} ${cx-rx} ${cy}Z`;
+    g+=halo(cx,cy,rx,ry)+`<g class="hk"><circle cx="${cx-rx-3}" cy="${cy}" r="2.4"/></g>`;
+    g+=`<path d="${body}" fill="${c.a}"${op}/>`;
+    g+=`<path d="M${cx-rx+4} ${cy-1} C${cx-rx+6} ${cy-ry*.9} ${cx+rx*.5} ${cy-ry*1.05} ${cx+rx-3} ${cy-1} C${cx+rx*.3} ${cy-ry*.35} ${cx-rx*.4} ${cy-ry*.3} ${cx-rx+4} ${cy-1}Z" fill="${c.b}"/>`;
+    g+=`<ellipse cx="${cx-rx*.2}" cy="${cy+ry*.45}" rx="${rx*.45}" ry="${ry*.22}" fill="${c.c}" opacity=".85"/>`;
+    g+=deco(c,cx,cy,rx*.8,ry*.8);
+    if(/rattle/.test(v)) g+=`<circle cx="${cx}" cy="${cy}" r="${ry*.55}" fill="#fff" opacity=".85"/><circle cx="${cx-1.5}" cy="${cy}" r="1.2" fill="${NAVY}"/><circle cx="${cx+1.8}" cy="${cy+1}" r="1.2" fill="${NAVY}"/>`;
+    g+=`<g class="hk"><circle cx="${cx+rx+3}" cy="${cy}" r="2.4"/></g>`+treble(cx+rx+3,cy+2.4);
+    if(c.blade) g+=`<g class="hk"><circle cx="${cx+rx-6}" cy="${cy+9}" r="1.6"/></g><ellipse cx="${cx+rx-12}" cy="${cy+15}" rx="7" ry="3.6" transform="rotate(-20 ${cx+rx-12} ${cy+15})" fill="#E6EEF1"/><ellipse cx="${cx+rx-13}" cy="${cy+14.4}" rx="3.5" ry="1.4" transform="rotate(-20 ${cx+rx-13} ${cy+14.4})" fill="#fff"/>`;
+  } else if(kind==="jig"){
+    const tail=c.tail||c.c, r=/tungsten/.test(v)?7.5:8.5;
+    g+=halo(34,22,r,r)+`<g class="hk"><circle cx="34" cy="${22-r-2}" r="2"/></g><circle cx="34" cy="22" r="${r}" fill="${c.a}"${op}/><circle cx="30" cy="19" r="${r*.35}" fill="${mix(c.a,.6)}" opacity=".8"/>`;
+    g+=deco(c,34,22,r*.75,r*.75)+eye(31,23,2.4);
+    if(/hair|feather|marabou/.test(v)){ g+=`<g class="hk"><path d="M${34+r} 22 h24 q7 0 7 7 q0 5-5 5"/></g>`; for(let i=0;i<7;i++){const yy=14+i*2.6; g+=`<path d="M42 22 Q60 ${yy} 84 ${yy-2+i*.8}" fill="none" stroke="${i%2?c.b:tail}" stroke-width="2.2" stroke-linecap="round"/>`;} }
+    else if(/plastic/.test(v)&&/tail/.test(v)){ // plastic-tail jig: short ribbed body plus a curly tail in its own color
+      g+=`<g class="hk"><path d="M${34+r} 22 h20 q7 0 7 7 q0 5-5 5"/></g><path d="M41 17.5 h18 q5 0 5 4.5 q0 4.5-5 4.5 h-18z" fill="${c.a}"/>`;
+      if(c.stripe) g+=[45,50,55,60].map(x=>`<path d="M${x} 18 v8" stroke="${c.stripe}" stroke-width="1.8" stroke-linecap="round"/>`).join("");
+      g+=`<path d="M64 22 q10-11 17-2 q4 7-5 9 q-6 1-4-5" fill="none" stroke="${tail}" stroke-width="4.4" stroke-linecap="round"${c.clear?' opacity=".55"':""}/>`;
+    }
+    else if(/plastic/.test(v)){ g+=`<g class="hk"><path d="M${34+r} 22 h24 q7 0 7 7 q0 5-5 5"/></g><path d="M42 18 h22 q6 0 6 4 q0 4-6 4 h-22z" fill="${c.b}"/><path d="M68 22 q10-10 16-2 q4 6-4 8 q-6 1-4-4" fill="none" stroke="${c.b}" stroke-width="4" stroke-linecap="round"/>`+[46,51,56,61].map(x=>`<path d="M${x} 18v8" stroke="${mix(c.b,.5)}" stroke-width="1.2"/>`).join("")+(c.sparkle?deco({sparkle:true},56,22,10,3):""); }
+    else { g+=`<g class="hk"><path d="M${34+r} 22 h24 q7 0 7 7 q0 5-5 5"/></g><path d="M66 31 c2-3 7-3 8 0 c1 3-1 6-4 6 c-3 0-5-3-4-6z" fill="#F4E9C8"/><path d="M67 33h6M67 35.5h6" stroke="#D9C79A" stroke-width=".9"/>`; }
+  } else if(kind==="lipless"){
+    g+=halo(50,22,32,13)+`<path d="M18 22 C20 10 40 6 62 8 C74 9 82 14 84 22 C78 31 60 38 40 36 C28 34 18 30 18 22Z" fill="${c.a}"${op}/><path d="M24 15 C34 8 56 6 70 9 C78 11 82 15 83 19 C70 16 46 16 24 15Z" fill="${c.b}"${op}/><path d="M26 30 C40 36 62 34 78 26 C64 36 40 38 26 30Z" fill="${c.c}"${op}/>`;
+    if(c.head) g+=`<path d="M18 22 C20 12 28 8.6 36 8.2 L36 35.4 C28 34 18 30 18 22Z" fill="${c.head}"/>`;
+    g+=deco(c,54,22,22,9)+`${eye(28,20,3.4)}<g class="hk"><circle cx="34" cy="9" r="2"/></g>${treble(44,36)}${treble(70,32)}`;
+  } else if(kind==="rap"){
+    const ry=9;
+    g+=halo(42,22,27,ry)+`<path d="M16 22 C22 ${22-ry} 50 ${22-ry-1} 68 ${22-ry*.6} L70 22 L68 ${22+ry*.6} C50 ${22+ry+1} 22 ${22+ry} 16 22Z" fill="${c.a}"${op}/><path d="M20 ${22-ry*.5} C32 ${22-ry*1.1} 52 ${22-ry*1.1} 68 ${22-ry*.6} C52 ${22-ry*.2} 34 ${22-ry*.2} 20 ${22-ry*.5}Z" fill="${c.b}"/><path d="M20 ${22+ry*.45} C34 ${22+ry} 54 ${22+ry} 68 ${22+ry*.6} C54 ${22+ry*.5} 34 ${22+ry*.6} 20 ${22+ry*.45}Z" fill="${c.c}"/>`;
+    g+=deco(c,44,22,20,ry*.8)+`<path d="M68 22 L84 12 L80 22 L84 32Z" fill="${c.b}" opacity=".8"/>${eye(24,21,2.8)}<g class="hk"><circle cx="40" cy="${22-ry-1.5}" r="2"/><path d="M16 22 q-6 0-6 6 q0 4 4 4"/><path d="M70 22 q2 7-3 9"/></g>${treble(44,22+ry)}`;
+  } else if(kind==="live"){
+    const hook=`<g class="hk"><circle cx="20" cy="16" r="2"/><path d="M22 16 h40 q10 0 10 10 q0 8-8 8 q-6 0-6-6"/></g>`;
+    const grub=(x,col,line,head)=>`<path d="M${x} 9 c4 0 6 4 6 8 c0 4-2 7-6 7 c-4 0-6-3-6-7 c0-4 2-8 6-8z" fill="${col}"/>`+[13,17,21].map(y=>`<path d="M${x-5} ${y} h10" stroke="${line}" stroke-width=".9"/>`).join("")+`<circle cx="${x}" cy="10.5" r="1.4" fill="${head}"/>`;
+    if(/minnow/.test(v)) g+=`<path d="M18 24 C24 15 48 13 64 20 L78 13 L75 24 L78 35 L64 28 C48 35 24 33 18 24Z" fill="#B9C3B0"/><path d="M22 20 C34 14 52 14 64 20 C50 18 34 18 22 20Z" fill="#6F7A60"/><path d="M22 28 C34 32 52 31 64 28 C50 30 34 30 22 28Z" fill="#F1F2E6"/>${eye(24,22.5,2.6)}<g class="hk"><path d="M48 6 v8 q0 6-5 6 q-4 0-4-4"/><circle cx="48" cy="4.5" r="1.8"/></g>`;
+    else if(/crawler|nightcrawl/.test(v)) g+=hook+`<path d="M14 30 c8-10 16 6 24-4 s14 6 22-4 s12 2 18-2" fill="none" stroke="#B9645A" stroke-width="5.5" stroke-linecap="round"/><path d="M30 27.5 h6" stroke="#E7A79A" stroke-width="5.5" stroke-linecap="round"/>`;
+    else if(/mousie/.test(v)) g+=hook+[40,52].map(x=>grub(x,"#EFE6CF","#D2C29A","#8A7A5A")+`<path d="M${x} 24 q1 6 -2 10" fill="none" stroke="#D2C29A" stroke-width="1.2" stroke-linecap="round"/>`).join("");
+    else if(/wiggler/.test(v)) g+=hook+[40,52].map(x=>grub(x,"#C99A62","#8A6236","#5A3E22")+`<path d="M${x-6} 13 l-3 -2 M${x-6} 17 l-3 0 M${x+6} 13 l3 -2 M${x+6} 17 l3 0" stroke="#8A6236" stroke-width="1" stroke-linecap="round"/>`).join("");
+    else { const n=/spike|maggot/.test(v)?3:2, col=n===3?"#F4EEDC":"#F4E3B8"; g+=hook; for(let i=0;i<n;i++) g+=grub(40+i*10,col,"#D2BE8A","#5A4A3A"); }
+  }
+  return `<svg viewBox="0 0 100 46" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${g}</svg>`;
+}
+function fishSVG(name){
+  const f=FISH[name]; const id="fc"+(++uid);
+  if(!f||f.skunk) return `<svg viewBox="0 0 100 50" aria-hidden="true"><ellipse cx="50" cy="30" rx="30" ry="11" fill="#EAF4F5"/><ellipse cx="50" cy="29" rx="22" ry="7.5" fill="#2B5D6B"/><path d="M38 28 q6-3 12 0 q6 3 12 0" fill="none" stroke="#7FC2C7" stroke-width="1.6" stroke-linecap="round"/><g class="hk"><path d="M50 4 v18"/></g><text x="66" y="16" font-family="Fredoka, sans-serif" font-size="11" font-weight="600" fill="#7E95A0">z z</text></svg>`;
+  const body="M10 25 C22 9 60 8 77 22 L77 28 C60 42 22 41 10 25Z";
+  let pat="";
+  switch(f.pat){
+    case "perch": pat=[30,40,50,60,69].map(x=>`<path d="M${x} 10 q-3 9 0 20" fill="none" stroke="#3E6150" stroke-width="5" stroke-linecap="round"/>`).join(""); break;
+    case "crappie": pat=[[30,18],[38,22],[46,16],[52,26],[60,20],[34,30],[44,31],[56,32],[64,27],[68,22],[26,24],[49,21]].map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="1.8" fill="#3C5961"/>`).join(""); break;
+    case "bluegill": pat=[40,50,60].map(x=>`<path d="M${x} 11 q-2 9 0 18" fill="none" stroke="#1E6F69" stroke-width="3.5" opacity=".6" stroke-linecap="round"/>`).join("")+`<ellipse cx="31" cy="23" rx="3.4" ry="3" fill="${NAVY}"/>`; break;
+    case "pike": pat=[[34,18],[44,16],[54,17],[64,19],[38,26],[49,25],[59,26],[69,25],[44,32],[56,33]].map(p=>`<ellipse cx="${p[0]}" cy="${p[1]}" rx="3.2" ry="1.6" fill="#E3EEC3"/>`).join(""); break;
+    case "bass": pat=`<path d="M24 24 l8-2 6 3 7-3 7 3 7-3 7 3 8-2" fill="none" stroke="#2F4F2F" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>`; break;
+    case "pumpkin": pat=`<path d="M17 21 q4-2 8 0 M18 25 q4-2 8 0 M19 29 q4-2 8 0" fill="none" stroke="#1FA39A" stroke-width="1.6" stroke-linecap="round"/><ellipse cx="31" cy="23" rx="3" ry="2.6" fill="#EF5A3C"/>`+[46,56,64].map(x=>`<path d="M${x} 13 q-2 8 0 16" fill="none" stroke="#C47A20" stroke-width="3" opacity=".5"/>`).join(""); break;
+    case "tiger": pat=[32,40,48,56,64,71].map(x=>`<path d="M${x} 11 l-5 9 l5 9" fill="none" stroke="#4D5D3A" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>`).join(""); break;
+    case "smallie": pat=[34,44,54,64].map(x=>`<path d="M${x} 12 q-2 8 0 16" fill="none" stroke="#6A4A22" stroke-width="3.5" opacity=".6" stroke-linecap="round"/>`).join(""); break;
+    case "musky": pat=[[32,17],[40,22],[47,15],[54,24],[61,18],[67,24],[36,28],[50,30],[63,29],[70,19]].map(p=>`<ellipse cx="${p[0]}" cy="${p[1]}" rx="2.4" ry="1.7" fill="#4D5D3A"/>`).join(""); break;
+    case "walleye": pat=[36,48,60].map(x=>`<path d="M${x} 10 q-4 7 0 12" fill="none" stroke="#7C7038" stroke-width="5" opacity=".55" stroke-linecap="round"/>`).join(""); break;
+  }
+  const big=f.pat==="walleye";
+  return `<svg viewBox="0 0 100 50" aria-hidden="true"><defs><clipPath id="${id}"><path d="${body}"/></clipPath></defs>
+  <path d="M34 13 C40 3 56 4 63 14 Z" fill="${f.fin}"/><path d="M40 37 C44 44 52 44 54 37 Z" fill="${f.fin}"/>
+  <path d="M76 25 L93 11 C89 19 89 31 93 39 Z" fill="${f.tail}"/>${big?`<path d="M90 33 C89 35 90 37 93 39 L85 34Z" fill="#fff"/>`:""}
+  <path d="${body}" fill="${f.body}"/>
+  <g clip-path="url(#${id})"><path d="M8 18 C24 6 60 6 80 18 L80 10 L8 10Z" fill="${f.back}" opacity=".55"/>${pat}<path d="M14 29 C30 39 58 39 78 28 L78 44 L14 44Z" fill="${f.belly}"/></g>
+  <path d="M30 26 C34 31 38 31 41 28" fill="none" stroke="${f.fin}" stroke-width="3" stroke-linecap="round"/>
+  ${eye(21,22,big?4.4:3.6)}<path d="M10.5 25.5 h5" stroke="${NAVY}" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+}
+
+
+/* ---------- on-phone storage (IndexedDB) ----------
+   Like a small workbook that lives inside the app: a "catches" sheet with one row per pin, and a
+   "kv" sheet of single settings (your edited tackle list, last lure, last lake). Every change is
+   written straight away, so closing the app never loses anything. */
+const DB=await new Promise((res,rej)=>{
+  const r=indexedDB.open("bitebook",1);
+  r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore("catches",{keyPath:"id"});d.createObjectStore("kv");};
+  r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error);
+});
+function req(store,mode,fn){return new Promise((res,rej)=>{const t=DB.transaction(store,mode),r=fn(t.objectStore(store));t.oncomplete=()=>res(r.result);t.onerror=t.onabort=()=>rej(t.error||new Error("storage failed"));});}
+const dbAll=()=>req("catches","readonly",s=>s.getAll());
+const kvGet=k=>req("kv","readonly",s=>s.get(k));
+const kvSet=(k,v)=>req("kv","readwrite",s=>s.put(v,k)).catch(storageError);
+// only the fields that belong to a catch get stored (not screen-only flags like "moving")
+const FIELDS=["id","lakeId","lakeName","x","y","lat","lon","band","depthTyped","species","len","wt","lure","variant","color","struct","bottom","notes","createdAt","updatedAt","gps","synced"];
+function record(c){const o={};FIELDS.forEach(f=>{if(c[f]!==undefined)o[f]=c[f];});o.struct=[...(c.struct||[])];return o;}
+async function persist(c){try{await req("catches","readwrite",s=>s.put(record(c)));askPersist();return true;}catch(e){storageError(e);return false;}}
+async function unpersist(id){try{await req("catches","readwrite",s=>s.delete(id));return true;}catch(e){storageError(e);return false;}}
+function storageError(e){console.error(e);toast("Couldn't save to the phone. Is storage full?");}
+// iPhones can clear website storage after a few weeks unused unless the app asks to keep it
+let persistAsked=false;
+async function askPersist(){if(persistAsked||!navigator.storage||!navigator.storage.persist)return;persistAsked=true;try{await navigator.storage.persist();}catch(_){}}
+const newId=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,10));
+
+/* ---------- load data ---------- */
+let LAKES, SEED;
+try{
+  [LAKES,SEED]=await Promise.all([fetch("data/lakes.json").then(r=>{if(!r.ok)throw new Error(r.status);return r.json();}),fetch("data/tackle-seed.json").then(r=>{if(!r.ok)throw new Error(r.status);return r.json();})]);
+}catch(e){
+  $("#boot").innerHTML=`<b>Couldn't load the lake maps.</b><span>Open Bite Book once with signal so it can save them for offline use.</span>`;return;
+}
+
+/* Tackle list. The phone keeps its own copy so your renames, adds and deletes stick. "known" remembers
+   every item the seed file has ever had, so when the seed file gains a new lure later, only the new one
+   is added; things you renamed or deleted don't come back. */
+const tkey=(...p)=>p.join("|");
+function seedKeys(seed){const k=[];seed.categories.forEach(c=>{k.push(tkey(c.name));c.subcategories.forEach(s=>{k.push(tkey(c.name,s.name));s.colors.forEach(n=>k.push(tkey(c.name,s.name,n)));});});return k;}
+let tackleState=await kvGet("tackle");
+if(!tackleState){
+  CATS=SEED.categories.map(c=>({name:c.name,subs:c.subcategories.map(s=>({name:s.name,colors:s.colors.slice()}))}));
+  REVIEW=new Set(DEFAULT_REVIEW);
+  tackleState={known:seedKeys(SEED)};
+}else{
+  CATS=tackleState.cats; REVIEW=new Set(tackleState.review||[]);
+  const known=new Set(tackleState.known||[]);
+  SEED.categories.forEach(sc=>{
+    let k=CATS.find(c=>c.name===sc.name);
+    if(!k&&!known.has(tkey(sc.name))){k={name:sc.name,subs:[]};CATS.push(k);}
+    sc.subcategories.forEach(ss=>{
+      if(!k)return; let s=k.subs.find(x=>x.name===ss.name);
+      if(!s&&!known.has(tkey(sc.name,ss.name))){s={name:ss.name,colors:[]};k.subs.push(s);}
+      if(s)ss.colors.forEach(n=>{if(!s.colors.includes(n)&&!known.has(tkey(sc.name,ss.name,n)))s.colors.push(n);});
+    });
+  });
+  seedKeys(SEED).forEach(x=>known.add(x)); tackleState.known=[...known];
+}
+function saveTackle(){tackleState.cats=CATS;tackleState.review=[...REVIEW];return kvSet("tackle",tackleState);}
+saveTackle();
+
+/* ---------- map geometry ---------- */
+const svg=$("#map");
+let cur=null, levels=[], R=Math.random, draft=null, adjust=null;
+function parseLevels(lake){return lake.contours.map(c=>({d:c.d,rings:c.p.split("Z").filter(s=>s.trim()).map(s=>s.replace("M","").split("L").map(t=>t.split(",").map(Number)))})).sort((a,b)=>a.d-b.d);}
+function depClass(d){const t=[5,10,15,20,30,40,60];let k=0;while(k<t.length&&d>=t[k])k++;return k;}
+const LAKE_FIRST={"Johanna":1,"Nokomis":1,"Phalen":1};  // official names read "Lake ___"
+function lakeTitle(l){return /^Bde /.test(l.name)?l.name:(LAKE_FIRST[l.name]?"Lake "+l.name:l.name+" Lake");}
+function pip(x,y,r){let ins=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const xi=r[i][0],yi=r[i][1],xj=r[j][0],yj=r[j][1];if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))ins=!ins;}return ins;}
+function depthAt(x,y){let best=null;for(const l of levels){if(l.rings.some(r=>pip(x,y,r)))best=l.d;}return best;}
+function band(d){if(d===null)return null;const i=levels.findIndex(l=>l.d===d);return i<levels.length-1?`${d}–${levels[i+1].d} ft`:`${d}+ ft`;}
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
+/* GPS <-> map. Each map file carries the projection used to draw it (same math as build-maps.ps1):
+   east-west degrees are shortened by cos(latitude), then everything is scaled to pixels per km. */
+const KM_PER_DEG=111.32;
+function toMap(lake,lat,lon){const p=lake.projection;return{x:p.offX+(lon-p.lonMin)*KM_PER_DEG*p.cosLat*p.pxPerKm,y:p.offY+(p.latMax-lat)*KM_PER_DEG*p.pxPerKm};}
+function toLatLon(lake,x,y){const p=lake.projection;return{lat:+(p.latMax-(y-p.offY)/(KM_PER_DEG*p.pxPerKm)).toFixed(6),lon:+(p.lonMin+(x-p.offX)/(KM_PER_DEG*p.cosLat*p.pxPerKm)).toFixed(6)};}
+function onWater(lake,x,y){const shore=lake.contours.find(c=>c.d===0);if(!shore)return false;return shore.p.split("Z").filter(s=>s.trim()).some(s=>pip(x,y,s.replace("M","").split("L").map(t=>t.split(",").map(Number))));}
+
+function drawMap(){
+  const W=360,H=440; let s="";
+  s+=`<rect class="land" x="-200" y="-200" width="${W+400}" height="${H+400}"/>`;
+  for(let i=0;i<14;i++){const x=R()*W,y=R()*H;if(depthAt(x,y)===null)s+=`<ellipse class="drift" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="${(14+R()*22).toFixed(1)}" ry="${(3+R()*3).toFixed(1)}"/>`;}
+  const shore=cur.contours.find(c=>c.d===0).p;
+  s+=`<defs><clipPath id="lakeClip"><path d="${shore}"/></clipPath></defs>`;
+  levels.forEach((l,i)=>{const p=cur.contours.find(c=>c.d===l.d).p;s+=`<path class="dep${depClass(l.d)}" d="${p}"/>`;if(i>0)s+=`<path class="cline" d="${p}"/>`;});
+  // ice cracks
+  let cr="";for(let i=0;i<7;i++){let x=40+R()*280,y=60+R()*320,d=`M${x.toFixed(1)} ${y.toFixed(1)}`;for(let k=0;k<4;k++){x+=(R()-.5)*40;y+=(R()-.5)*26;d+=` L${x.toFixed(1)} ${y.toFixed(1)}`;}cr+=`<path class="crack" d="${d}"/>`;}
+  s+=`<g clip-path="url(#lakeClip)">${cr}</g>`;
+  s+=`<path class="shore" d="${shore}"/>`;
+  // depth labels
+  const maxC=levels[levels.length-1].d;
+  const placed=[];
+  levels.forEach(l=>{if(l.d===0||(maxC>30&&l.d%10!==0))return;const r=l.rings.reduce((a,b)=>b.length>a.length?b:a);
+    for(const f of [.3,.55,.8,.1,.42,.67,.92]){const p=r[Math.floor(r.length*f)];if(placed.some(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<17))continue;placed.push(p);s+=`<text class="dlabel" x="${p[0].toFixed(1)}" y="${(p[1]+3).toFixed(1)}" text-anchor="middle">${l.d}</text>`;break;}});
+  // trees on shore
+  let trees=[];for(let i=0;i<600&&trees.length<34;i++){const x=8+R()*(W-16),y=14+R()*(H-28);const near=[[0,0],[10,0],[-10,0],[0,10],[0,-12]].every(o=>depthAt(x+o[0],y+o[1])===null);if(!near)continue;let close=false;for(let a=0;a<360;a+=45){if(depthAt(x+Math.cos(a*Math.PI/180)*28,y+Math.sin(a*Math.PI/180)*28)!==null){close=true;break;}}if(close&&!trees.some(t=>Math.hypot(t[0]-x,t[1]-y)<15))trees.push([x,y]);}
+  // trees shrink a little as you zoom (.tsc), so the shore doesn't turn into a wall of giant pines
+  trees.sort((a,b)=>a[1]-b[1]).forEach(([x,y],i)=>{const k=.8+R()*.5;s+=`<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><g class="tsc"><g transform="scale(${k.toFixed(2)})"><rect class="trunk" x="-1.4" y="2" width="2.8" height="5"/><path class="${i%3?"tree-a":"tree-b"}" d="M0 -14 L8 3 L-8 3Z"/><path d="M0 -14 L-8 3 L-3 3Z" fill="#fff" opacity=".22"/><path d="M-2.6 -8.5 L0 -14 L2.6 -8.5 Q0 -7.5 -2.6 -8.5Z" fill="#fff"/></g></g></g>`;});
+  s+=`<g id="pins"></g><g id="me"></g>`;
+  svg.innerHTML=s;
+}
+
+/* ---------- zoom & pan ----------
+   The map is one drawing in a 360 x 440 box. Zooming just shows a smaller window of it (the SVG viewBox),
+   like zooming a picture. Pins, labels and lines are counter-scaled with CSS variables so they stay the same
+   size on screen. */
+const VB={w:360,h:440}, ZMAX=8;
+let view={x:0,y:0,w:VB.w,h:VB.h};
+const zoomLevel=()=>VB.w/view.w;
+function clampView(v){const w=Math.min(VB.w,Math.max(VB.w/ZMAX,v.w)),h=w*VB.h/VB.w;return{x:Math.min(VB.w-w,Math.max(0,v.x)),y:Math.min(VB.h-h,Math.max(0,v.y)),w,h};}
+function svgPointXY(cx,cy){const pt=svg.createSVGPoint();pt.x=cx;pt.y=cy;return pt.matrixTransform(svg.getScreenCTM().inverse());}
+function screenScale(){const r=svg.getBoundingClientRect();return Math.min(r.width/view.w,r.height/view.h);}
+// a view of width w where map point (ax,ay) sits under screen point (mx,my)
+function viewAnchored(ax,ay,mx,my,w){const r=svg.getBoundingClientRect();w=Math.min(VB.w,Math.max(VB.w/ZMAX,w));const h=w*VB.h/VB.w,s=Math.min(r.width/w,r.height/h),ox=(r.width-w*s)/2,oy=(r.height-h*s)/2;return clampView({x:ax-(mx-r.left-ox)/s,y:ay-(my-r.top-oy)/s,w,h});}
+function applyView(){
+  svg.setAttribute("viewBox",`${view.x.toFixed(2)} ${view.y.toFixed(2)} ${view.w.toFixed(2)} ${view.h.toFixed(2)}`);
+  const z=zoomLevel();
+  svg.style.setProperty("--z",z.toFixed(3)); svg.style.setProperty("--ps",(1/z).toFixed(4)); svg.style.setProperty("--ts",(1/Math.sqrt(z)).toFixed(4));
+  $("#zLabel").textContent=(Math.round(z*10)/10)+"×";
+  $("#zIn").disabled=z>=ZMAX-0.01; $("#zOut").disabled=z<=1.01; $("#zFit").disabled=z<=1.01;
+  // scale bar in feet: pick a round distance that draws 36-96 px long
+  const s=screenScale(); if(!cur||!s) return;
+  const ftPerPx=3280.84/(cur.projection.pxPerKm*s);
+  let pick=[25,50,100,200,500,1000,2000,5000].filter(f=>f/ftPerPx<=96).pop()||25;
+  $("#scaleLine").style.width=(pick/ftPerPx).toFixed(1)+"px"; $("#scaleTxt").textContent=pick.toLocaleString()+" ft";
+}
+function zoomBy(f,mx,my){
+  const r=svg.getBoundingClientRect(); let a;
+  if(mx===undefined){ // buttons: zoom around the pin you're moving, otherwise around the middle
+    mx=r.left+r.width/2; my=r.top+r.height/2;
+    a=adjust?{x:adjust.target.x,y:adjust.target.y}:svgPointXY(mx,my);
+  } else a=svgPointXY(mx,my);
+  view=viewAnchored(a.x,a.y,mx,my,view.w/f); applyView();
+}
+function fitView(){view={x:0,y:0,w:VB.w,h:VB.h};applyView();}
+$("#zIn").addEventListener("click",()=>zoomBy(2));
+$("#zOut").addEventListener("click",()=>zoomBy(.5));
+$("#zFit").addEventListener("click",fitView);
+window.addEventListener("resize",applyView);
+
+/* ---------- state ---------- */
+const catches=(await dbAll()).sort((a,b)=>(a.createdAt||"").localeCompare(b.createdAt||""));
+let lastLure=(await kvGet("lastLure"))||{lure:null,variant:null,color:null};
+
+function pinSVG(c,drop){
+  const f=FISH[c.species]; const skunk=!f||f.skunk; const inner=skunk?"#9FB3BA":(f?f.body:"#fff"); const active=c.temp||c.moving;
+  // .psc counter-scales the pin so it stays the same size on screen at any zoom
+  return `<g class="pin${active?" active":""}" data-id="${c.id}" transform="translate(${c.x.toFixed(1)} ${c.y.toFixed(1)})"><g class="psc"><g${drop?' class="drop"':""}>${active?'<circle class="tipring" cx="0" cy="0" r="8"/>':""}<g transform="scale(.85)"><ellipse cx="0" cy="0" rx="6" ry="2.2" fill="#1E2A3A" opacity=".25"/><path class="body" d="M0 0 C-9 -11 -12 -16 -12 -23 A12 12 0 1 1 12 -23 C12 -16 9 -11 0 0Z" fill="${active?"#EF5A3C":(skunk?"#5A6B78":"#F6B731")}"/><circle cx="0" cy="-23" r="7" fill="${c.species?inner:"#fff"}" stroke="#fff" stroke-width="1.5"/></g></g></g></g>`;
+}
+function renderPins(dropDraft){
+  const g=$("#pins");
+  const mine=catches.filter(c=>c.lakeId===cur.id).sort((a,b)=>(a.moving?1:0)-(b.moving?1:0)); // the pin being moved draws on top
+  g.innerHTML=mine.map(c=>pinSVG(c,false)).join("")+(draft?pinSVG(Object.assign({},draft,{id:"draft",temp:true}),!!dropDraft):"");
+  setTimeout(()=>g.querySelectorAll(".drop").forEach(d=>d.removeAttribute("class")),600); // never leave a pin mid-drop if animation stalls
+}
+function sizeText(c){return (c.len?` · ${c.len}"`:"")+(c.wt?` · ${c.wt} lb`:"");}
+// the badge counts catches saved on the phone; syncing to the Google Sheet arrives in Phase 2
+function setSync(){const n=catches.length;$("#syncText").textContent=n?`${n} saved on phone`:"Saved on phone";$("#syncPill").classList.toggle("ok",n>0);}
+
+/* ---------- toast ---------- */
+var toastT;
+function toast(msg){let t=$("#screen .toast");if(t)t.remove();t=document.createElement("div");t.className="toast";t.textContent=msg;$("#screen").appendChild(t);clearTimeout(toastT);toastT=setTimeout(()=>t.remove(),2200);}
+
+/* ---------- sheet ---------- */
+function timeLabel(iso){const d=iso?new Date(iso):new Date(),y=d.getFullYear()!==new Date().getFullYear();return d.toLocaleDateString(undefined,y?{month:"short",day:"numeric",year:"numeric"}:{month:"short",day:"numeric"})+" · "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});}
+/* ---------- drop + fine-tune ----------
+   Dropping a pin starts "adjust" mode: drag anywhere on the map and the pin moves by the same amount,
+   so your thumb never covers the tip. It stops at the shoreline. */
+function startDrop(x,y,gps){
+  closeDetail(); $("#hint").hidden=true;
+  draft={x,y,species:null,len:"",wt:"",...stillInList(lastLure),struct:new Set(),bottom:null,notes:"",depthTyped:"",gps:gps||null,createdAt:new Date().toISOString()};
+  enterAdjust(draft,"new",true);
+}
+// editing a saved catch reuses the same form: the draft starts as a copy and replaces the original on save
+function startEdit(c){
+  closeDetail();
+  draft=Object.assign({},c,{struct:new Set(c.struct||[]),editingId:c.id,opened:true});
+  openSheet();
+}
+function enterAdjust(target,kind,drop){
+  adjust={target,kind,orig:{x:target.x,y:target.y}};
+  if(kind==="move")target.moving=true;
+  renderPins(drop);
+  $("#fabRow").hidden=true;
+  const old=$("#screen .adjustbar");if(old)old.remove();
+  const bar=document.createElement("div");bar.className="adjustbar";bar.setAttribute("role","region");bar.setAttribute("aria-label","Fine-tune pin");
+  const okLabel=kind==="move"?"Save spot":(target.opened?"Back to catch ›":"Log catch ›");
+  const acc=target.gps&&kind==="new"&&!target.opened?`<p class="gpsacc">GPS put you here, give or take ${Math.round(target.gps.acc*3.281)} ft.</p>`:"";
+  bar.innerHTML=`<div class="ab-top"><b>${kind==="move"?"Move this pin":"Fine-tune your pin"}</b><span id="abDepth"></span></div>${acc}<p>Drag anywhere on the map to nudge it, or tap where it should go. Pinch or tap + to zoom in.</p><div class="ab-btns"><button class="btn btn-ghost" type="button" id="abCancel">Cancel</button><button class="btn btn-save" type="button" id="abOk">${okLabel}</button></div>`;
+  $("#viewMap").appendChild(bar);
+  bar.querySelector("#abCancel").addEventListener("click",cancelAdjust);
+  bar.querySelector("#abOk").addEventListener("click",confirmAdjust);
+  updateAdjustBar();
+}
+function updateAdjustBar(){const el=$("#abDepth");if(el&&adjust){const b=band(depthAt(adjust.target.x,adjust.target.y));el.textContent=b?"~"+b:"";}}
+function positionPin(){
+  const t=adjust.target, id=t===draft?"draft":t.id, el=svg.querySelector(`.pin[data-id="${id}"]`);
+  if(el)el.setAttribute("transform",`translate(${t.x.toFixed(1)} ${t.y.toFixed(1)})`);
+  updateAdjustBar();
+}
+function nudgePin(du,dv){
+  const t=adjust.target, nx=t.x+du, ny=t.y+dv;
+  if(depthAt(nx,ny)!==null){t.x=nx;t.y=ny;}            // stay on the ice:
+  else if(depthAt(nx,t.y)!==null){t.x=nx;}             // slide along the shoreline
+  else if(depthAt(t.x,ny)!==null){t.y=ny;}             // instead of stopping dead
+  positionPin();
+}
+function exitAdjust(){adjust=null;const b=$("#screen .adjustbar");if(b)b.remove();$("#fabRow").hidden=false;}
+function cancelAdjust(){
+  if(!adjust)return; const a=adjust;
+  if(a.kind==="move"){a.target.x=a.orig.x;a.target.y=a.orig.y;a.target.moving=false;exitAdjust();renderPins();}
+  else if(a.target.opened){a.target.x=a.orig.x;a.target.y=a.orig.y;exitAdjust();renderPins();openSheet();} // back to the form, pin where it was
+  else{draft=null;exitAdjust();renderPins();}
+}
+function confirmAdjust(){
+  const a=adjust; if(!a)return;
+  if(a.kind==="move"){
+    const c=a.target; c.moving=false; c.band=band(depthAt(c.x,c.y)); Object.assign(c,toLatLon(cur,c.x,c.y)); c.updatedAt=new Date().toISOString(); c.synced=false;
+    exitAdjust(); renderPins(); renderLog();
+    persist(c).then(ok=>{if(ok)toast("Pin moved · saved on phone");});
+  } else { exitAdjust(); renderPins(); openSheet(); }
+}
+document.addEventListener("keydown",e=>{ // arrow keys nudge too (keyboard users, and handy on a computer)
+  if(!adjust)return; const k={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key]; if(!k)return;
+  e.preventDefault(); const s=screenScale()||1; nudgePin(k[0]*3/s,k[1]*3/s);
+});
+
+function openSheet(){
+  closeDetail();
+  draft.band=band(depthAt(draft.x,draft.y)); draft.opened=true;
+  const bandVal=draft.band?draft.band.replace(" ft","").replace("–","-"):"";
+  const scr=$("#screen");
+  const scrim=document.createElement("div");scrim.className="scrim";scrim.addEventListener("click",cancelSheet);
+  const sh=document.createElement("div");sh.className="sheet";sh.setAttribute("role","dialog");sh.setAttribute("aria-label","Log a catch");
+  const editingOld=!!draft.editingId;
+  sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><div class="headrow"><h3>${editingOld?"Edit catch":"Log a catch"}</h3>${editingOld?"":`<button class="linkbtn" type="button" id="bMove">Move pin</button>`}</div><div class="sub"><span>${timeLabel(draft.createdAt)}</span>${draft.band?`<span>Depth <b>~${draft.band}</b> (DNR map)</span>`:""}${draft.gps?`<span>From GPS ±${Math.round(draft.gps.acc*3.281)} ft</span>`:""}</div></div>
+  <div class="sheet-body">
+    <div class="field"><div class="flabel">Fish<small>From DNR survey of ${cur.name}</small></div><div class="scroller" id="spRow"></div></div>
+    <div class="field"><div class="flabel">Lure<span class="flr"><small id="lureStep">Type, then version, then color</small><button class="linkbtn" type="button" id="lureEditBtn" aria-pressed="false">Edit list</button></span></div>
+      <div class="lure-preview" id="lurePrev"></div>
+      <div class="scroller" id="typeRow"></div>
+      <div class="scroller" id="varRow"></div>
+      <div class="flabel" id="colLabel" style="font-size:.8rem"></div>
+      <div class="scroller" id="colRow"></div>
+      <div class="lure-editor" id="lureEditor" hidden></div>
+    </div>
+    <div class="field"><div class="flabel">Structure<small>Pick any that fit</small></div><div class="scroller" id="stRow" style="flex-wrap:wrap;overflow:visible"></div></div>
+    <div class="field"><div class="flabel">Bottom</div><div class="scroller" id="btRow"></div></div>
+    <div class="inrow"><label for="fDepth">Depth (ft)<input id="fDepth" inputmode="decimal" value="${escapeHTML(draft.depthTyped||bandVal)}"></label><label for="fLen">Length (in)<input id="fLen" inputmode="decimal" placeholder="opt." value="${escapeHTML(draft.len)}"></label><label for="fWt">Weight (lb)<input id="fWt" inputmode="decimal" placeholder="opt." value="${escapeHTML(draft.wt)}"></label></div>
+    <div class="notes"><label for="fNotes">Notes<textarea id="fNotes" placeholder="Marks on the flasher, jigging cadence, how it hit…">${escapeHTML(draft.notes)}</textarea></label></div>
+    <div class="err" id="fErr" hidden></div>
+  </div>
+  <div class="sheet-foot"><button class="btn btn-ghost" type="button" id="bCancel">Cancel</button><button class="btn btn-save" type="button" id="bSave">${editingOld?"Save changes":"Save catch"}</button></div>`;
+  scr.appendChild(scrim);scr.appendChild(sh);
+  sh.querySelector("#bCancel").addEventListener("click",cancelSheet);
+  sh.querySelector("#bSave").addEventListener("click",saveSheet);
+  if(!editingOld)sh.querySelector("#bMove").addEventListener("click",()=>{closeSheet();enterAdjust(draft,"new",false);});
+  // typed fields are kept on the draft as you type, so a trip back to "Move pin" loses nothing
+  sh.querySelector("#fDepth").addEventListener("input",e=>{const v=e.target.value.trim();draft.depthTyped=v&&v!==bandVal?v:"";});
+  sh.querySelector("#fLen").addEventListener("input",e=>{draft.len=e.target.value.trim();});
+  sh.querySelector("#fWt").addEventListener("input",e=>{draft.wt=e.target.value.trim();});
+  sh.querySelector("#fNotes").addEventListener("input",e=>{draft.notes=e.target.value.trim();});
+  lureEdit=false;editing=null;
+  sh.querySelector("#lureEditBtn").addEventListener("click",()=>{lureEdit=!lureEdit;editing=null;refreshLure();});
+  buildSpecies();buildTypes();refreshLure();
+  sh.querySelector("#stRow").innerHTML=STRUCT.map(s=>`<button class="chip" type="button" aria-pressed="${draft.struct.has(s)}" data-s="${s}">${s}</button>`).join("");
+  sh.querySelectorAll("#stRow .chip").forEach(b=>b.addEventListener("click",()=>{const s=b.dataset.s;if(draft.struct.has(s))draft.struct.delete(s);else draft.struct.add(s);b.setAttribute("aria-pressed",draft.struct.has(s));}));
+  sh.querySelector("#btRow").innerHTML=BOTTOM.map(s=>`<button class="chip" type="button" aria-pressed="${draft.bottom===s}" data-b="${s}">${s}</button>`).join("");
+  sh.querySelectorAll("#btRow .chip").forEach(b=>b.addEventListener("click",()=>{draft.bottom=draft.bottom===b.dataset.b?null:b.dataset.b;sh.querySelectorAll("#btRow .chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.b===draft.bottom));}));
+  // rows open scrolled to what's already picked (your last lure, or the catch being edited)
+  sh.querySelectorAll(".scroller").forEach(row=>{const b=row.querySelector('[aria-pressed="true"]');if(b)row.scrollLeft=Math.max(0,b.offsetLeft-row.clientWidth/2+b.offsetWidth/2);});
+  if(!draft.species)setTimeout(()=>{const f=sh.querySelector("#spRow .card-chip");if(f)f.focus({preventScroll:true});},50);
+}
+function buildSpecies(){
+  // an edited catch keeps its species even if it isn't on this lake's DNR list
+  const list=speciesFor(cur); if(draft.species&&!list.includes(draft.species))list.unshift(draft.species);
+  const row=$("#spRow");row.innerHTML=list.map(s=>`<button class="card-chip" type="button" aria-pressed="${draft.species===s}" data-sp="${s}">${fishSVG(s)}<span>${s}</span></button>`).join("");
+  row.querySelectorAll(".card-chip").forEach(b=>b.addEventListener("click",()=>{draft.species=b.dataset.sp;row.querySelectorAll(".card-chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.sp===draft.species));$("#fErr").hidden=true;}));
+}
+// last lure only carries over if it's still in your list (you might have renamed or deleted it since)
+function stillInList(l){
+  const s=l.lure&&l.variant?subBy(l.lure,l.variant):null;
+  if(!s)return{lure:l.lure&&catBy(l.lure)?l.lure:null,variant:null,color:null};
+  return{lure:l.lure,variant:l.variant,color:l.color&&s.colors.includes(l.color)?l.color:null};
+}
+let lureEdit=false, editing=null; // editing = {level:"sub"|"color", name}
+function buildTypes(){
+  const row=$("#typeRow");
+  // icon color: the first color in that type that isn't white or clear, so it shows up on the light chip
+  const iconColor=k=>{for(const s of k.subs)for(const n of s.colors){const a=lureColor(n).a;if(a!==HUE.white&&a!==HUE.clear)return[s.name,n];}return[k.subs[0]?k.subs[0].name:"",firstColor(k)];};
+  row.innerHTML=CATS.map(k=>`<button class="card-chip" type="button" aria-pressed="${draft.lure===k.name}" data-t="${escapeHTML(k.name)}">${lureSVG(k.name,...iconColor(k))}<span>${escapeHTML(k.name)}</span></button>`).join("");
+  row.querySelectorAll(".card-chip").forEach(b=>b.addEventListener("click",()=>{if(draft.lure!==b.dataset.t){draft.lure=b.dataset.t;draft.variant=null;draft.color=null;}editing=null;row.querySelectorAll(".card-chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.t===draft.lure));refreshLure();}));
+}
+function refreshLure(){buildVariants();buildColors();buildEditor();buildPreview();}
+function buildVariants(){
+  const row=$("#varRow");
+  if(!draft.lure){row.innerHTML=`<span class="empty-row">Pick a lure type to see its versions</span>`;return;}
+  const k=catBy(draft.lure);
+  row.innerHTML=k.subs.map(s=>`<button class="chip${lureEdit?" editing":""}" type="button" aria-pressed="${draft.variant===s.name}" data-v="${escapeHTML(s.name)}">${escapeHTML(s.name)}</button>`).join("")
+    +(lureEdit?`<button class="chip add" type="button" data-add="sub">+ Add version</button>`:(k.subs.length?"":`<span class="empty-row">Nothing in ${escapeHTML(k.name)} yet. Tap Edit list to add one.</span>`));
+  row.querySelectorAll("button[data-v]").forEach(b=>b.addEventListener("click",()=>{
+    if(lureEdit){editing={level:"sub",name:b.dataset.v};buildEditor();return;}
+    if(draft.variant!==b.dataset.v){draft.variant=b.dataset.v;draft.color=null;}
+    row.querySelectorAll("button[data-v]").forEach(o=>o.setAttribute("aria-pressed",o.dataset.v===draft.variant));buildColors();buildPreview();
+  }));
+  const add=row.querySelector("[data-add]");if(add)add.addEventListener("click",()=>{editing={level:"sub",name:"",add:true};buildEditor();});
+}
+function buildColors(){
+  const row=$("#colRow"),lab=$("#colLabel");
+  const s=draft.lure&&draft.variant?subBy(draft.lure,draft.variant):null;
+  if(!s||(!s.colors.length&&!lureEdit)){row.innerHTML="";lab.textContent="";lab.hidden=true;return;}
+  lab.hidden=false;lab.textContent="Color";
+  row.innerHTML=s.colors.map(n=>`<button class="swatch${lureEdit?" editing":""}" type="button" aria-pressed="${draft.color===n}" data-c="${escapeHTML(n)}">${REVIEW.has(s.name+"|"+n)?`<em class="rv" title="Unsure from your photo">?</em>`:""}<i style="${swatchStyle(lureColor(n))}"></i>${escapeHTML(n)}</button>`).join("")
+    +(lureEdit?`<button class="swatch add" type="button" data-add="color"><i></i>+ Add color</button>`:"");
+  row.querySelectorAll("button[data-c]").forEach(b=>b.addEventListener("click",()=>{
+    if(lureEdit){editing={level:"color",name:b.dataset.c};buildEditor();return;}
+    draft.color=b.dataset.c;row.querySelectorAll("button[data-c]").forEach(o=>o.setAttribute("aria-pressed",o.dataset.c===draft.color));buildPreview();
+  }));
+  const add=row.querySelector("[data-add]");if(add)add.addEventListener("click",()=>{editing={level:"color",name:"",add:true};buildEditor();});
+}
+/* Edit list: add, rename or delete a version or color, saved on the phone straight away.
+   A rename also relabels catches already logged with it (the usual reason to rename is fixing a
+   misidentified color). A delete only takes it out of the picker; past catches keep their name. */
+function buildEditor(){
+  const box=$("#lureEditor"),btn=$("#lureEditBtn");
+  btn.textContent=lureEdit?"Done":"Edit list";btn.setAttribute("aria-pressed",lureEdit);
+  if(!lureEdit){box.hidden=true;box.innerHTML="";return;}
+  box.hidden=false;
+  if(!editing){box.innerHTML=`<p>Tap a version or color to rename or delete it, or use + Add for something new. <em class="rv">?</em> marks colors your photo notes weren't sure about.</p>`;return;}
+  const s=draft.variant?subBy(draft.lure,draft.variant):null, flagged=!editing.add&&editing.level==="color"&&s&&REVIEW.has(s.name+"|"+editing.name);
+  const what=editing.level==="sub"?"version":"color";
+  if(editing.level==="color"&&!s){editing=null;buildEditor();return;}
+  box.innerHTML=`<label for="leName">${editing.add?`New ${what}${editing.level==="sub"?" in "+escapeHTML(draft.lure):" for "+escapeHTML(s.name)}`:`Rename ${what}`}</label><input id="leName" value="${escapeHTML(editing.name)}" autocomplete="off" autocapitalize="words" placeholder="${editing.level==="sub"?"e.g. Tear-drop Spoons":"e.g. Gold/Orange"}"><div class="le-btns"><button class="chip" type="button" id="leSave">${editing.add?"Add":"Save name"}</button>${flagged?`<button class="chip" type="button" id="leOk">Looks right</button>`:""}${editing.add?"":`<button class="chip del" type="button" id="leDel">Delete</button>`}<button class="chip" type="button" id="leCancel">Cancel</button></div><div class="err" id="leErr" hidden></div>`;
+  const inp=box.querySelector("#leName");setTimeout(()=>inp.focus({preventScroll:true}),30);
+  const done=()=>{editing=null;refreshLure();};
+  box.querySelector("#leCancel").addEventListener("click",done);
+  if(flagged)box.querySelector("#leOk").addEventListener("click",()=>{REVIEW.delete(s.name+"|"+editing.name);saveTackle();done();toast("Marked as confirmed");});
+  box.querySelector("#leSave").addEventListener("click",()=>{
+    const nv=inp.value.trim().replace(/\s+/g," "), old=editing.name, err=m=>{const e=box.querySelector("#leErr");e.textContent=m;e.hidden=false;};
+    if(!nv){err(editing.add?"Type a name first.":"Type a name, or use Delete.");return;}
+    if(nv.includes("|")){err("Names can't contain a | character.");return;}
+    if(!editing.add&&nv===old){done();return;}
+    const k=catBy(draft.lure), touched=[];
+    if(editing.level==="sub"){
+      if(k.subs.some(x=>x.name===nv)){err("That version already exists.");return;}
+      if(editing.add){k.subs.push({name:nv,colors:[]});draft.variant=nv;draft.color=null;}
+      else{
+        k.subs.find(x=>x.name===old).name=nv;
+        [...REVIEW].filter(r=>r.startsWith(old+"|")).forEach(r=>{REVIEW.delete(r);REVIEW.add(nv+r.slice(old.length));});
+        catches.forEach(c=>{if(c.lure===draft.lure&&c.variant===old){c.variant=nv;touched.push(c);}});
+        if(lastLure.lure===draft.lure&&lastLure.variant===old)lastLure.variant=nv;
+        if(draft.variant===old)draft.variant=nv;
+      }
+    } else {
+      if(s.colors.includes(nv)){err("That color already exists.");return;}
+      if(editing.add){s.colors.push(nv);draft.color=nv;}
+      else{
+        s.colors[s.colors.indexOf(old)]=nv;REVIEW.delete(s.name+"|"+old);
+        catches.forEach(c=>{if(c.lure===draft.lure&&c.variant===s.name&&c.color===old){c.color=nv;touched.push(c);}});
+        if(lastLure.lure===draft.lure&&lastLure.variant===s.name&&lastLure.color===old)lastLure.color=nv;
+        if(draft.color===old)draft.color=nv;
+      }
+    }
+    saveTackle(); kvSet("lastLure",lastLure); touched.forEach(c=>{c.synced=false;persist(c);});
+    done();renderPins();toast(editing&&editing.add?"Added":(touched.length?`Renamed · ${touched.length} logged catch${touched.length>1?"es":""} updated`:(old?"Renamed":"Added")));
+  });
+  if(!editing.add)box.querySelector("#leDel").addEventListener("click",()=>{
+    const old=editing.name, k=catBy(draft.lure);
+    if(editing.level==="sub"){k.subs=k.subs.filter(x=>x.name!==old);if(draft.variant===old){draft.variant=null;draft.color=null;}}
+    else{s.colors=s.colors.filter(x=>x!==old);REVIEW.delete(s.name+"|"+old);if(draft.color===old)draft.color=null;}
+    saveTackle();done();toast("Removed from your list");
+  });
+}
+function lureText(c){if(!c.lure)return"";return [c.variant||c.lure,c.color].filter(Boolean).join(" · ");}
+function buildPreview(){
+  const p=$("#lurePrev"),step=$("#lureStep");
+  if(!draft.lure){p.innerHTML=`<div class="t"><b>No lure yet</b>Scroll the bar below and pick a type.</div>`;step.textContent="Step 1 of 3: type";return;}
+  const k=catBy(draft.lure), s=draft.variant?subBy(draft.lure,draft.variant):null;
+  const hasColor=s?s.colors.length>0:k.subs.some(x=>x.colors.length), total=hasColor?3:2;
+  const art=lureSVG(draft.lure,draft.variant||(k.subs[0]?k.subs[0].name:""),draft.color||(s&&s.colors[0])||firstColor(k));
+  p.innerHTML=`${art}<div class="t"><b>${escapeHTML(draft.variant||draft.lure)}</b>${draft.color?escapeHTML(draft.color):(draft.variant?(hasColor?"Pick a color":"No color to pick for this one"):"Pick a version")}</div>`;
+  step.textContent=!draft.variant?`Step 2 of ${total}: version`:(hasColor&&!draft.color?"Step 3 of 3: color":"✓ Picked");
+}
+function closeSheet(){document.querySelectorAll("#screen .sheet, #screen .scrim").forEach(e=>e.remove());}
+function cancelSheet(){draft=null;closeSheet();renderPins();}
+function saveSheet(){
+  const err=msg=>{const e=$("#fErr");e.textContent=msg;e.hidden=false;e.scrollIntoView({block:"nearest"});};
+  if(!draft.species){err("Pick a fish, or \"No bite\", to save.");$("#spRow").scrollIntoView({block:"nearest"});return;}
+  if(draft.wt&&!(+draft.wt>0)){err("Weight should be a number of pounds, like 3.4.");return;}
+  if(draft.len&&!(+draft.len>0)){err("Length should be a number of inches, like 19.5.");return;}
+  if(draft.depthTyped&&!(+draft.depthTyped>=0)){err("Depth should be a number of feet, like 18.");return;}
+  const now=new Date().toISOString(), old=draft.editingId?catches.find(k=>k.id===draft.editingId):null;
+  const c={id:old?old.id:newId(),lakeId:old?old.lakeId:cur.id,lakeName:old?old.lakeName:lakeTitle(cur),x:draft.x,y:draft.y,band:band(depthAt(draft.x,draft.y)),
+    species:draft.species,len:draft.len,wt:draft.wt,lure:draft.lure,variant:draft.variant,color:draft.color,struct:[...draft.struct],bottom:draft.bottom,
+    depthTyped:draft.depthTyped,notes:draft.notes,gps:draft.gps||null,createdAt:draft.createdAt,updatedAt:old?now:undefined,synced:false,...toLatLon(cur,draft.x,draft.y)};
+  persist(c).then(ok=>{
+    if(!ok)return; // storageError already told you; the form stays open so nothing is lost
+    if(old)catches[catches.indexOf(old)]=c; else catches.push(c);
+    if(c.lure){lastLure={lure:c.lure,variant:c.variant,color:c.color};kvSet("lastLure",lastLure);}
+    draft=null;closeSheet();renderPins();setSync();renderLog();
+    toast(old?"Changes saved":(c.species==="No bite"?"Dead hole logged · saved on phone":"Logged · saved on phone"));
+  });
+}
+
+/* ---------- detail ---------- */
+function closeDetail(){const d=$("#screen .detail");if(d)d.remove();}
+function showDetail(id){
+  const c=catches.find(k=>k.id===id);if(!c)return;closeDetail();
+  const el=document.createElement("div");el.className="detail";
+  const depth=c.depthTyped?`${c.depthTyped} ft (you)`:`~${c.band} (DNR map)`;
+  el.innerHTML=`<button class="x" type="button" aria-label="Close">×</button><div class="row1">${fishSVG(c.species)}<div><b>${escapeHTML(c.species)}${escapeHTML(sizeText(c))}</b><span style="font-size:.76rem;color:#4A5A6A">${timeLabel(c.createdAt)}</span></div></div>
+  <dl class="kv"><dt>Lure</dt><dd>${c.lure?escapeHTML(`${c.lure} › ${lureText(c)}`):"Not recorded"}</dd><dt>Structure</dt><dd>${escapeHTML([c.struct.join(", "),c.bottom].filter(Boolean).join(" · "))||"Not recorded"}</dd><dt>Depth</dt><dd>${escapeHTML(depth)}</dd>${c.notes?`<dt>Notes</dt><dd>${escapeHTML(c.notes)}</dd>`:""}</dl>
+  <div class="acts"><button class="btn btn-ghost mini" type="button" id="dEdit">Edit</button><button class="btn btn-ghost mini" type="button" id="dMove">Move pin</button><button class="btn btn-ghost mini del" type="button" id="dDel">Delete</button></div>`;
+  el.querySelector(".x").addEventListener("click",closeDetail);
+  el.querySelector("#dEdit").addEventListener("click",()=>startEdit(c));
+  el.querySelector("#dMove").addEventListener("click",()=>{closeDetail();enterAdjust(c,"move",false);});
+  // delete takes two taps, because a gloved thumb hits things by accident
+  const del=el.querySelector("#dDel");
+  del.addEventListener("click",()=>{
+    if(!del.dataset.armed){del.dataset.armed="1";del.textContent="Tap again to delete";setTimeout(()=>{if(del.isConnected){delete del.dataset.armed;del.textContent="Delete";}},4000);return;}
+    unpersist(c.id).then(ok=>{if(!ok)return;catches.splice(catches.indexOf(c),1);closeDetail();renderPins();setSync();renderLog();toast("Pin deleted");});
+  });
+  $("#viewMap").appendChild(el);
+}
+function escapeHTML(s){return String(s??"").replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));}
+
+/* ---------- log ---------- */
+let logFilter="All";
+function renderLog(){
+  const v=$("#viewLog");const mine=catches.filter(c=>c.lakeId===cur.id);const sp=["All",...new Set(mine.map(c=>c.species))];
+  const list=mine.slice().reverse().filter(c=>logFilter==="All"||c.species===logFilter);
+  v.innerHTML=`<div class="logtop"><b>${escapeHTML(lakeTitle(cur))}</b><button class="linkbtn" type="button" id="bBackup">Back up all lakes (CSV)</button></div><div class="logfilter">${sp.map(s=>`<button class="chip" type="button" aria-pressed="${s===logFilter}" data-f="${escapeHTML(s)}">${escapeHTML(s)}</button>`).join("")}</div>`+
+   list.map(c=>`<button class="logitem" type="button" data-id="${c.id}">${fishSVG(c.species)}<span><b>${escapeHTML(c.species)}${escapeHTML(sizeText(c))}</b></span><span class="l2">${escapeHTML(c.lure?lureText(c):"No lure noted")}<br>${escapeHTML([c.struct.join(", "),c.depthTyped?c.depthTyped+" ft":(c.band?"~"+c.band:"")].filter(Boolean).join(" · "))}<br>${timeLabel(c.createdAt)}</span></button>`).join("")+(list.length?"":`<p class="empty-row" style="padding:12px 4px">No catches on ${escapeHTML(lakeTitle(cur))} yet. Drop a pin on the map to log one.</p>`);
+  v.querySelector("#bBackup").addEventListener("click",exportCSV);
+  v.querySelectorAll(".logfilter .chip").forEach(b=>b.addEventListener("click",()=>{logFilter=b.dataset.f;renderLog();}));
+  v.querySelectorAll(".logitem").forEach(b=>b.addEventListener("click",()=>{showTab("map");showDetail(b.dataset.id);}));
+}
+function showTab(t){
+  $("#viewMap").hidden=t!=="map";$("#viewLog").hidden=t!=="log";
+  $("#tabMap").setAttribute("aria-selected",t==="map");$("#tabLog").setAttribute("aria-selected",t==="log");
+  if(t==="log"){closeSheetIfOpen();renderLog();}
+}
+function closeSheetIfOpen(){if(adjust){if(adjust.kind==="new")adjust.target.opened=false;cancelAdjust();} if(draft)cancelSheet();}
+$("#tabMap").addEventListener("click",()=>showTab("map"));
+$("#tabLog").addEventListener("click",()=>showTab("log"));
+
+/* ---------- map events ---------- */
+/* One-finger drag pans the map (or nudges the pin in adjust mode), two fingers pinch-zoom,
+   and a short touch with no movement counts as a tap. Pointer events cover touch, mouse and pen alike. */
+const ptrs=new Map(); let gesture=null;
+function tapAt(cx,cy,pinEl){
+  const p=svgPointXY(cx,cy);
+  if(adjust){if(depthAt(p.x,p.y)!==null){adjust.target.x=p.x;adjust.target.y=p.y;positionPin();}return;}
+  if(pinEl){if(pinEl.dataset.id!=="draft")showDetail(pinEl.dataset.id);return;}
+  if($("#screen .detail")){closeDetail();return;}
+  if(depthAt(p.x,p.y)===null){toast("Tap on the lake to drop a pin");return;}
+  startDrop(p.x,p.y,false);
+}
+svg.addEventListener("pointerdown",e=>{
+  try{svg.setPointerCapture(e.pointerId);}catch(_){}
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===1){gesture={type:"one",sx:e.clientX,sy:e.clientY,lx:e.clientX,ly:e.clientY,moved:false,pin:e.target.closest?e.target.closest(".pin"):null};}
+  else if(ptrs.size===2){const [a,b]=[...ptrs.values()],mx=(a.x+b.x)/2,my=(a.y+b.y)/2,an=svgPointXY(mx,my);gesture={type:"pinch",d:Math.max(Math.hypot(a.x-b.x,a.y-b.y),1),w:view.w,ax:an.x,ay:an.y};}
+});
+svg.addEventListener("pointermove",e=>{
+  if(!ptrs.has(e.pointerId)||!gesture)return;
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(gesture.type==="pinch"){if(ptrs.size<2)return;const [a,b]=[...ptrs.values()],d=Math.max(Math.hypot(a.x-b.x,a.y-b.y),1);view=viewAnchored(gesture.ax,gesture.ay,(a.x+b.x)/2,(a.y+b.y)/2,gesture.w*gesture.d/d);applyView();return;}
+  // small wiggles still count as a tap; once past 6 px the whole movement since touch-down applies, so nothing lags
+  if(!gesture.moved){if(Math.hypot(e.clientX-gesture.sx,e.clientY-gesture.sy)<=6)return;gesture.moved=true;}
+  const dx=e.clientX-gesture.lx, dy=e.clientY-gesture.ly; gesture.lx=e.clientX; gesture.ly=e.clientY;
+  const s=screenScale()||1;
+  if(adjust) nudgePin(dx/s,dy/s);
+  else {view=clampView({x:view.x-dx/s,y:view.y-dy/s,w:view.w,h:view.h});applyView();}
+});
+function endPtr(e){
+  if(!ptrs.has(e.pointerId))return; ptrs.delete(e.pointerId);
+  const g=gesture;
+  if(ptrs.size===0){gesture=null;if(g&&g.type==="one"&&!g.moved&&e.type==="pointerup")tapAt(e.clientX,e.clientY,g.pin);}
+  else if(g&&g.type==="pinch"){const [p]=[...ptrs.values()];gesture={type:"one",sx:p.x,sy:p.y,lx:p.x,ly:p.y,moved:true,pin:null};} // lifting one finger of a pinch keeps dragging, never taps
+}
+svg.addEventListener("pointerup",endPtr); svg.addEventListener("pointercancel",endPtr);
+// trackpad pinch (and ctrl + scroll wheel) zooms on a computer; a plain scroll still scrolls the page
+svg.addEventListener("wheel",e=>{if(!e.ctrlKey)return;e.preventDefault();zoomBy(Math.exp(-e.deltaY*0.01),e.clientX,e.clientY);},{passive:false});
+/* ---------- GPS: "Pin me here" ----------
+   Asks the phone for one high-accuracy fix, turns lat/lon into a spot on the map, zooms in on it and
+   starts a pin there to fine-tune. If you're standing on one of your other lakes, it switches maps. */
+function showMe(p,acc){
+  const r=acc/1000*cur.projection.pxPerKm; // accuracy circle in map units, so it grows with zoom like the real area
+  $("#me").innerHTML=`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${Math.max(r,1).toFixed(1)}" fill="#3B7FC4" opacity=".14" stroke="#3B7FC4" stroke-opacity=".35" vector-effect="non-scaling-stroke"/><g transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})"><g class="psc"><circle class="me-pulse" r="9"/><circle r="5.5" fill="#3B7FC4" stroke="#fff" stroke-width="2"/></g></g>`;
+}
+function setFab(busy){const b=$("#gpsBtn");b.disabled=busy;b.querySelector("span").textContent=busy?"Finding you…":"Pin me here";}
+$("#gpsBtn").addEventListener("click",()=>{
+  if(adjust||draft)return;
+  if(!navigator.geolocation){toast("This phone isn't sharing its location");return;}
+  setFab(true);
+  navigator.geolocation.getCurrentPosition(pos=>{
+    setFab(false);
+    const {latitude:lat,longitude:lon,accuracy}=pos.coords, acc=Math.round(accuracy);
+    let p=toMap(cur,lat,lon);
+    if(!onWater(cur,p.x,p.y)){
+      const other=LAKES.find(l=>l.id!==cur.id&&(q=>onWater(l,q.x,q.y))(toMap(l,lat,lon)));
+      if(other){loadLake(other);p=toMap(cur,lat,lon);toast(`You're on ${lakeTitle(other)}. Switched maps.`);}
+      else{
+        const km=Math.hypot(p.x-VB.w/2,p.y-VB.h/2)/cur.projection.pxPerKm;
+        if(km<1.5)showMe(p,acc);
+        toast(km<1.5?`That fix lands on shore (±${Math.round(acc*3.281)} ft). Tap the map instead.`:`You're about ${(km*0.621).toFixed(km<16?1:0)} mi from ${lakeTitle(cur)}`);
+        return;
+      }
+    }
+    showMe(p,acc);
+    const r=svg.getBoundingClientRect(); view=viewAnchored(p.x,p.y,r.left+r.width/2,r.top+r.height/2,VB.w/4); applyView();
+    setTimeout(()=>startDrop(p.x,p.y,{lat:+lat.toFixed(6),lon:+lon.toFixed(6),acc}),300);
+  },err=>{
+    setFab(false);
+    toast(err.code===1?"Location is off for Bite Book. Settings › Privacy › Location Services › Safari Websites.":"Couldn't get a GPS fix. Tap the map instead.");
+  },{enableHighAccuracy:true,timeout:20000,maximumAge:5000});
+});
+
+/* ---------- backup: CSV of every catch ----------
+   Columns match what the Google Sheet tab will get in Phase 2, so a backup can be pasted in later. */
+function csvCell(v){v=v==null?"":String(v);return /[",\r\n]/.test(v)?`"${v.replace(/"/g,'""')}"`:v;}
+const pad=n=>String(n).padStart(2,"0");
+function localDate(d){return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;}
+async function exportCSV(){
+  if(!catches.length){toast("Nothing to back up yet");return;}
+  const head=["Date","Time","Lake","DNR ID","Species","Length (in)","Weight (lb)","Lure type","Lure version","Color","Structure","Bottom","Depth (ft)","Depth source","Latitude","Longitude","GPS accuracy (ft)","Notes","Logged at","Edited at","ID"];
+  const rows=catches.slice().sort((a,b)=>(a.createdAt||"").localeCompare(b.createdAt||"")).map(c=>{const d=new Date(c.createdAt);return[
+    localDate(d),`${pad(d.getHours())}:${pad(d.getMinutes())}`,c.lakeName||c.lakeId,c.lakeId,c.species,c.len,c.wt,c.lure,c.variant,c.color,(c.struct||[]).join("; "),c.bottom,
+    // "10 to 15", not "10-15": Excel would read 10-15 as the date October 15
+    c.depthTyped||(c.band||"").replace(" ft","").replace("–"," to "),c.depthTyped?"You":(c.band?"DNR map":""),c.lat,c.lon,c.gps?Math.round(c.gps.acc*3.281):"",c.notes,c.createdAt,c.updatedAt||"",c.id];});
+  const csv="﻿"+[head,...rows].map(r=>r.map(csvCell).join(",")).join("\r\n");
+  const name=`bite-book-${localDate(new Date())}.csv`, file=new File([csv],name,{type:"text/csv"});
+  // iPhone: the share sheet lets you save it to Files, AirDrop it, or email it to yourself
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:"Bite Book backup"});return;}catch(e){if(e.name==="AbortError")return;}}
+  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
+}
+
+/* ---------- "saved on phone" sheet ---------- */
+const standalone=window.matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+function openInfo(){
+  closeSheetIfOpen(); closeDetail(); closeLakePicker();
+  const scr=$("#screen"), n=catches.length, lakes=new Set(catches.map(c=>c.lakeId)).size;
+  const scrim=document.createElement("div");scrim.className="scrim lakescrim";scrim.addEventListener("click",closeLakePicker);
+  const sh=document.createElement("div");sh.className="sheet lakesheet";sh.setAttribute("role","dialog");sh.setAttribute("aria-label","Saved on this phone");
+  sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><h3>Saved on this phone</h3><div class="sub"><span>${n} catch${n===1?"":"es"}${n?` on ${lakes} lake${lakes===1?"":"s"}`:""}</span></div></div>
+  <div class="sheet-body info">
+    <p>Everything you log saves on this iPhone the moment you tap Save, and it all works with no signal.</p>
+    <p><b>Google Sheet sync comes in the next update.</b> Until then, back up now and then: the button below makes a spreadsheet file you can save to Files or email to yourself.</p>
+    <button class="btn btn-save" type="button" id="iCsv">Back up all catches (CSV)</button>
+    <p id="iStore" class="muted">Checking storage…</p>
+    ${standalone?"":`<p class="warn"><b>You're in Safari, not the app.</b> Tap Share, then "Add to Home Screen", and always open Bite Book from that icon. Catches logged here in Safari stay in Safari.</p>`}
+    <p class="muted">Bite Book ${escapeHTML(APP_VERSION)}</p>
+  </div>
+  <div class="sheet-foot" style="grid-template-columns:1fr"><button class="btn btn-ghost" type="button" id="iClose">Close</button></div>`;
+  scr.appendChild(scrim);scr.appendChild(sh);
+  sh.querySelector("#iClose").addEventListener("click",closeLakePicker);
+  sh.querySelector("#iCsv").addEventListener("click",exportCSV);
+  (async()=>{let t="Storage: can't tell on this browser.";try{if(navigator.storage&&navigator.storage.persisted){const ok=await navigator.storage.persisted();t=ok?"Storage is protected: iOS won't clear it to free up space.":(standalone?"Storage isn't protected yet. It will ask after your first save.":"Storage isn't protected in Safari. Use the Home Screen app.");}}catch(_){}const el=sh.querySelector("#iStore");if(el)el.textContent=t;})();
+}
+$("#syncPill").addEventListener("click",openInfo);
+/* ---------- lakes ---------- */
+function loadLake(lake){
+  closeSheetIfOpen(); closeDetail(); closeLakePicker();
+  cur=lake; levels=parseLevels(lake); R=rng(+lake.id); logFilter="All";
+  drawMap(); view={x:0,y:0,w:VB.w,h:VB.h}; applyView();
+  kvSet("lastLake",lake.id);
+  $("#lakeName").textContent=lakeTitle(lake)+" ▾";
+  $("#lakeMeta").textContent=`${lake.town} · ${lake.acres} acres · deepest ${lake.maxDepth} ft`;
+  svg.setAttribute("aria-label",`Cartoon depth map of ${lakeTitle(lake)}. Tap the lake to drop a pin.`);
+  renderPins(); if(!$("#viewLog").hidden) renderLog();
+}
+function closeLakePicker(){document.querySelectorAll("#screen .lakesheet, #screen .lakescrim").forEach(e=>e.remove());}
+function openLakePicker(){
+  closeSheetIfOpen(); closeDetail();
+  const scr=$("#screen");
+  const scrim=document.createElement("div");scrim.className="scrim lakescrim";scrim.addEventListener("click",closeLakePicker);
+  const sh=document.createElement("div");sh.className="sheet lakesheet";sh.setAttribute("role","dialog");sh.setAttribute("aria-label","Choose a lake");
+  sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><h3>Your lakes</h3><div class="sub"><span>Maps built from DNR depth contours</span></div></div><div class="sheet-body" style="gap:8px;padding:12px 16px">${LAKES.map(l=>{const n=catches.filter(c=>c.lakeId===l.id).length;return `<button class="lakerow" type="button" data-id="${l.id}" aria-pressed="${l.id===cur.id}"><b>${lakeTitle(l)}</b><span>${l.town} · ${l.acres} acres · deepest ${l.maxDepth} ft</span><em>${n?n+" pin"+(n>1?"s":""):""}</em></button>`;}).join("")}<p class="empty-row" style="padding:4px 0">Adding another lake takes one script run on your PC.</p></div><div class="sheet-foot" style="grid-template-columns:1fr"><button class="btn btn-ghost" type="button" id="bLakeClose">Close</button></div>`;
+  scr.appendChild(scrim);scr.appendChild(sh);
+  sh.querySelector("#bLakeClose").addEventListener("click",closeLakePicker);
+  sh.querySelectorAll(".lakerow").forEach(b=>b.addEventListener("click",()=>{const l=LAKES.find(k=>k.id===b.dataset.id);loadLake(l);toast(lakeTitle(l)+" loaded");}));
+}
+$("#lakePick").addEventListener("click",openLakePicker);
+
+/* ---------- start ---------- */
+const lastLake=await kvGet("lastLake");
+loadLake(LAKES.find(l=>l.id===lastLake)||LAKES[0]);
+if(catches.some(c=>c.lakeId===cur.id))$("#hint").hidden=true;
+setSync();
+$("#boot").remove();
+if(!standalone){ // first visit in Safari: show how to install, since Safari and the icon keep separate data
+  const b=document.createElement("div");b.className="installtip";
+  b.innerHTML=`<b>Install Bite Book</b><span>Tap Share <svg viewBox="0 0 20 24" aria-hidden="true"><path d="M10 2v13M5.5 6.5 10 2l4.5 4.5M4 11H2.5v11h15V11H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>, then "Add to Home Screen". Always open it from that icon: catches logged here in Safari stay in Safari.</span><button type="button" aria-label="Hide">×</button>`;
+  b.querySelector("button").addEventListener("click",()=>b.remove());
+  $("#screen").appendChild(b);
+}
+
+})();

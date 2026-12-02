@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" data-version="2026.12.01-2255">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bite Book</title>
+<meta name="description" content="Ice-fishing catch log: drop a pin on a cartoon lake map and log the fish, lure, and structure.">
+<meta name="theme-color" content="#1FA39A">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bite Book">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="screen" id="screen">
+  <div class="appbar">
+    <button class="lakepick" id="lakePick" type="button" aria-label="Switch lake">
+      <b id="lakeName">Loading…</b><small id="lakeMeta"></small>
+    </button>
+    <button class="syncpill" id="syncPill" type="button"><span class="dot"></span><span id="syncText">Saved on phone</span></button>
+  </div>
+  <div class="view view-map" id="viewMap">
+    <svg id="map" viewBox="0 0 360 440" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Cartoon depth map. Tap the lake to drop a pin."></svg>
+    <div class="scalebar" aria-hidden="true"><span id="scaleTxt">500 ft</span><i id="scaleLine"></i></div>
+    <div class="mapctl">
+      <svg class="compass" viewBox="0 0 34 40" aria-hidden="true"><circle cx="17" cy="23" r="15" fill="#fff" opacity=".92"/><path d="M17 12 L22.5 29 L17 25.5 L11.5 29Z" fill="#1E2A3A"/><text x="17" y="8" text-anchor="middle" font-family="Nunito, sans-serif" font-weight="800" font-size="9" fill="#1E2A3A">N</text></svg>
+      <button class="zbtn" id="zIn" type="button" aria-label="Zoom in">+</button>
+      <button class="zbtn" id="zOut" type="button" aria-label="Zoom out">&minus;</button>
+      <button class="zbtn" id="zFit" type="button" aria-label="Show the whole lake"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <span class="zlabel" id="zLabel">1×</span>
+    </div>
+    <div class="hint" id="hint">Tap the lake to drop a pin</div>
+    <div class="fab-row" id="fabRow">
+      <div class="maplegend">Depth (ft)<div class="bar"><i class="b0"></i><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i><i class="b5"></i><i class="b6"></i><i class="b7"></i></div><div style="display:flex;justify-content:space-between"><span>0</span><span>20</span><span>60+</span></div></div>
+      <button class="fab" id="gpsBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="#fff"/><circle cx="12" cy="12" r="8" fill="none" stroke="#fff" stroke-width="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Pin me here</span></button>
+    </div>
+  </div>
+  <div class="view view-log" id="viewLog" hidden></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="true" id="tabMap" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 4v14M15 6v14" stroke="currentColor" stroke-width="2"/></svg>Map</button>
+    <button class="tab" role="tab" aria-selected="false" id="tabLog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>Log</button>
+    <button class="tab" role="tab" aria-selected="false" disabled type="button" title="Coming in a later update"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>Patterns</button>
+  </nav>
+  <div class="boot" id="boot"><b>Bite Book</b><span>Loading your lakes…</span></div>
+</div>
+<noscript><p style="padding:24px">Bite Book needs JavaScript turned on.</p></noscript>
+<script src="app.js"></script>
+<script>
+// offline support: the service worker keeps a copy of the app and the lake maps on the phone
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(e => console.warn("offline cache not set up:", e)));
+}
+</script>
+</body>
+</html>
