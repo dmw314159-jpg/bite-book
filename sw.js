@@ -3,7 +3,7 @@
    from that copy, with or without signal. build-app.ps1 changes VERSION on every build, which makes
    the phone fetch the new files once and drop the old copy. Your catches are not in here: they live
    in the app's own storage (IndexedDB) and are never touched by an update. */
-const VERSION = "2026.12.01-2324";
+const VERSION = "2026.12.01-2335";
 const CACHE = "bitebook-" + VERSION;
 const FILES = [
   "./", "index.html", "app.css", "app.js", "manifest.webmanifest",

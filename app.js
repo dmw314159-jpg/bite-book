@@ -249,7 +249,9 @@ let cur=null, levels=[], R=Math.random, draft=null, adjust=null;
 function parseLevels(lake){return lake.contours.map(c=>({d:c.d,rings:c.p.split("Z").filter(s=>s.trim()).map(s=>s.replace("M","").split("L").map(t=>t.split(",").map(Number)))})).sort((a,b)=>a.d-b.d);}
 function depClass(d){const t=[5,10,15,20,30,40,60];let k=0;while(k<t.length&&d>=t[k])k++;return k;}
 const LAKE_FIRST={"Johanna":1,"Nokomis":1,"Phalen":1};  // official names read "Lake ___"
-function lakeTitle(l){return /^Bde /.test(l.name)?l.name:(LAKE_FIRST[l.name]?"Lake "+l.name:l.name+" Lake");}
+// each lake's display name comes from lakes-in-app.json (build-app.ps1 copies it in as "title");
+// the fallback below only covers lakes.json files built before that existed
+function lakeTitle(l){if(l.title)return l.title;return /^Bde /.test(l.name)?l.name:(LAKE_FIRST[l.name]?"Lake "+l.name:l.name+" Lake");}
 function pip(x,y,r){let ins=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const xi=r[i][0],yi=r[i][1],xj=r[j][0],yj=r[j][1];if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))ins=!ins;}return ins;}
 function depthAt(x,y){let best=null;for(const l of levels){if(l.rings.some(r=>pip(x,y,r)))best=l.d;}return best;}
 function band(d){if(d===null)return null;const i=levels.findIndex(l=>l.d===d);return i<levels.length-1?`${d}–${levels[i+1].d} ft`:`${d}+ ft`;}
