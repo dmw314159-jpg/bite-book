@@ -1,6 +1,7 @@
 /* Bite Book: ice-fishing catch log for iPhone (home-screen web app).
    Phase 1: cartoon lake maps, tap or GPS pins with thumb fine-tuning and zoom, the catch form,
    on-phone storage, log list, edit/move/delete, and a CSV backup.
+   Phase 2: Google Sheet sync (pins and counter taps copied to the Fishing Database Sheet, restore from it).
    Data files (rebuilt by ../build-app.ps1):
      data/lakes.json        cartoon maps made from DNR depth contours, with the numbers to place a GPS fix
      data/tackle-seed.json  Devin's tackle list; copied onto the phone on first run, then edited there */
@@ -200,13 +201,26 @@ const kvSet=(k,v)=>req("kv","readwrite",s=>s.put(v,k)).catch(storageError);
 // only the fields that belong to a catch get stored (not screen-only flags like "moving")
 const FIELDS=["id","lakeId","lakeName","x","y","lat","lon","band","depthTyped","species","len","wt","lure","variant","color","struct","bottom","notes","createdAt","updatedAt","gps","synced"];
 function record(c){const o={};FIELDS.forEach(f=>{if(c[f]!==undefined)o[f]=c[f];});o.struct=[...(c.struct||[])];return o;}
-async function persist(c){try{await req("catches","readwrite",s=>s.put(record(c)));askPersist();return true;}catch(e){storageError(e);return false;}}
-async function unpersist(id){try{await req("catches","readwrite",s=>s.delete(id));return true;}catch(e){storageError(e);return false;}}
+async function persist(c){try{await req("catches","readwrite",s=>s.put(record(c)));askPersist();syncSoon();return true;}catch(e){storageError(e);return false;}}
+async function unpersist(id){try{await req("catches","readwrite",s=>s.delete(id));
+  // a pin already on the Google Sheet gets moved to its Ice Deleted tab on the next sync
+  if(syncUrl&&syncMap[id]){syncDeleted=[...new Set([...syncDeleted,id])];kvSet("syncDeleted",syncDeleted);}
+  if(syncMap[id]){delete syncMap[id];kvSet("syncMap",syncMap);}
+  syncSoon();return true;}catch(e){storageError(e);return false;}}
 function storageError(e){console.error(e);toast("Couldn't save to the phone. Is storage full?");}
 // iPhones can clear website storage after a few weeks unused unless the app asks to keep it
 let persistAsked=false;
 async function askPersist(){if(persistAsked||!navigator.storage||!navigator.storage.persist)return;persistAsked=true;try{await navigator.storage.persist();}catch(_){}}
 const newId=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,10));
+/* Google Sheet sync state (the sync section further down does the work). The link is pasted into the
+   "saved on phone" sheet once; it lives only on this phone, never in the app's code. */
+const SYNC_RE=/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/;
+let syncUrl=(await kvGet("syncUrl").catch(()=>null))||null; if(syncUrl&&!SYNC_RE.test(syncUrl))syncUrl=null;
+let syncMap=(await kvGet("syncMap").catch(()=>null))||{};          // pin id -> fingerprint of the version last sent
+let syncDeleted=(await kvGet("syncDeleted").catch(()=>null))||[];   // pins deleted here, still to be moved on the Sheet
+let syncTaps=(await kvGet("syncTaps").catch(()=>null))||{};         // season key -> how many counter taps have been sent
+let syncInfo=(await kvGet("syncInfo").catch(()=>null))||{};         // { okAt, failAt, error }
+let syncBusy=false,syncAgain=false,syncTimer=0;
 
 /* ---------- load data ---------- */
 let LAKES, SEED;
@@ -342,8 +356,13 @@ function renderPins(dropDraft){
   setTimeout(()=>g.querySelectorAll(".drop").forEach(d=>d.removeAttribute("class")),600); // never leave a pin mid-drop if animation stalls
 }
 function sizeText(c){return (c.len?` · ${c.len}"`:"")+(c.wt?` · ${c.wt} lb`:"");}
-// the badge counts catches saved on the phone; syncing to the Google Sheet arrives in Phase 2
-function setSync(){const n=catches.length;$("#syncText").textContent=n?`${n} saved on phone`:"Saved on phone";$("#syncPill").classList.toggle("ok",n>0);}
+// the badge: catches saved on the phone, or, once the Google Sheet is connected, whether it's caught up
+function setSync(){
+  const n=catches.length,p=$("#syncPill");p.classList.remove("ok","wait");
+  if(!syncUrl){$("#syncText").textContent=n?`${n} saved on phone`:"Saved on phone";p.classList.toggle("ok",n>0);}
+  else{const w=syncWaiting();$("#syncText").textContent=syncBusy?"Syncing…":w?`${w} to sync`:"Synced to Sheet";p.classList.add(w&&!syncBusy?"wait":"ok");}
+  const st=$("#gsStat");if(st)st.textContent=syncStatus();
+}
 
 /* ---------- toast ---------- */
 var toastT;
@@ -649,7 +668,7 @@ async function tallyTap(row,k,d){
   if(seasonOf().key!==tallySeason.key){await renderCount();return;}
   const n=Math.max(0,(tally.counts[k]||0)+d);if(n===(tally.counts[k]||0))return;
   tally.counts[k]=n;tally.events.push({t:new Date().toISOString(),sp:k,d,lake:cur&&cur.id});
-  kvSet("tally-"+tallySeason.key,tally);askPersist();
+  kvSet("tally-"+tallySeason.key,tally);askPersist();syncSoon(4000);setSync();
   const num=row.querySelector(".tnum");num.textContent=n;num.classList.remove("bump");void num.offsetWidth;num.classList.add("bump");
   row.querySelector(".minus").disabled=!n;$("#tTotal").textContent=tallyTotal();
   if(navigator.vibrate)navigator.vibrate(12);
@@ -740,7 +759,7 @@ $("#gpsBtn").addEventListener("click",()=>{
 });
 
 /* ---------- backup: CSV of every catch ----------
-   Columns match what the Google Sheet tab will get in Phase 2, so a backup can be pasted in later. */
+   Its columns are the same as the Google Sheet's Ice Catches and Ice Counter Taps tabs. */
 function csvCell(v){v=v==null?"":String(v);return /[",\r\n]/.test(v)?`"${v.replace(/"/g,'""')}"`:v;}
 const pad=n=>String(n).padStart(2,"0");
 function localDate(d){return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;}
@@ -748,34 +767,183 @@ function localDate(d){return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.
    1) pins (same columns as always, so row 1 is still the header Excel expects),
    2) season counts, every season on the phone with a total line each,
    3) every counter tap (time, species, +1/-1, lake), the detail behind the counts. */
+// The row builders are shared with the Google Sheet sync, so the Sheet's tabs and this file always match.
+const CSV_HEAD=["Date","Time","Lake","DNR ID","Species","Length (in)","Weight (lb)","Lure type","Lure version","Color","Structure","Bottom","Depth (ft)","Depth source","Latitude","Longitude","GPS accuracy (ft)","Notes","Logged at","Edited at","ID"];
+const TAP_HEAD=["Date","Time","Season","Species","Change","Lake","DNR ID"];
+const hhmm=d=>`${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function catchRow(c){const d=new Date(c.createdAt);return[
+  localDate(d),hhmm(d),c.lakeName||c.lakeId,c.lakeId,c.species,c.len,c.wt,c.lure,c.variant,c.color,(c.struct||[]).join("; "),c.bottom,
+  // "10 to 15", not "10-15": Excel would read 10-15 as the date October 15
+  c.depthTyped||(c.band||"").replace(" ft","").replace("–"," to "),c.depthTyped?"You":(c.band?"DNR map":""),c.lat,c.lon,c.gps?Math.round(c.gps.acc*3.281):"",c.notes,c.createdAt,c.updatedAt||"",c.id];}
+const lakeNameOf=id=>{const l=(LAKES||[]).find(l=>l.id===id);return l?lakeTitle(l):(id||"");};
+const seasonLabel=k=>`Winter ${k.slice(0,4)}–${k.slice(5)}`;
+const tallyNames=t=>[...TALLY.map(([k])=>k),...Object.keys(t.counts||{}).filter(k=>!TALLY.some(([n])=>n===k))];
+function tapRow(key,e){const d=new Date(e.t);return[localDate(d),hhmm(d),seasonLabel(key),e.sp,e.d>0?1:-1,lakeNameOf(e.lake),e.lake||""];}
+// every season's counter on the phone, oldest first (the current season comes from memory, the freshest copy)
+async function allTallies(){
+  const keys=(await req("kv","readonly",s=>s.getAllKeys()).catch(()=>[])).filter(k=>/^tally-\d{4}-\d{2}$/.test(k));
+  if(!keys.includes("tally-"+tallySeason.key)&&(tally.events.length||Object.keys(tally.counts).length))keys.push("tally-"+tallySeason.key);
+  const out=[];for(const k of keys.sort()){const key=k.slice(6),t=key===tallySeason.key?tally:await kvGet(k);if(t&&t.counts)out.push({key,t});}
+  return out;
+}
 async function exportCSV(){
-  const keys=(await req("kv","readonly",s=>s.getAllKeys()).catch(()=>[])).filter(k=>/^tally-\d{4}-\d{2}$/.test(k)).sort();
-  const seasons=[];for(const k of keys){const t=await kvGet(k);if(t&&t.counts)seasons.push({key:k.slice(6),t});}
+  const seasons=await allTallies();
   const anyCount=seasons.some(s=>Object.values(s.t.counts).some(n=>n>0)||(s.t.events||[]).length);
   if(!catches.length&&!anyCount){toast("Nothing to back up yet");return;}
-  const head=["Date","Time","Lake","DNR ID","Species","Length (in)","Weight (lb)","Lure type","Lure version","Color","Structure","Bottom","Depth (ft)","Depth source","Latitude","Longitude","GPS accuracy (ft)","Notes","Logged at","Edited at","ID"];
-  const rows=catches.slice().sort((a,b)=>(a.createdAt||"").localeCompare(b.createdAt||"")).map(c=>{const d=new Date(c.createdAt);return[
-    localDate(d),`${pad(d.getHours())}:${pad(d.getMinutes())}`,c.lakeName||c.lakeId,c.lakeId,c.species,c.len,c.wt,c.lure,c.variant,c.color,(c.struct||[]).join("; "),c.bottom,
-    // "10 to 15", not "10-15": Excel would read 10-15 as the date October 15
-    c.depthTyped||(c.band||"").replace(" ft","").replace("–"," to "),c.depthTyped?"You":(c.band?"DNR map":""),c.lat,c.lon,c.gps?Math.round(c.gps.acc*3.281):"",c.notes,c.createdAt,c.updatedAt||"",c.id];});
-  const out=[head,...rows];
+  const rows=catches.slice().sort((a,b)=>(a.createdAt||"").localeCompare(b.createdAt||"")).map(catchRow);
+  const out=[CSV_HEAD,...rows];
   if(anyCount){
-    const lakeName=id=>{const l=(LAKES||[]).find(l=>l.id===id);return l?lakeTitle(l):(id||"");};
-    const label=k=>`Winter ${k.slice(0,4)}–${k.slice(5)}`;
     out.push([],["SEASON COUNTS"],["Season","Species","Count"]);
     for(const s of seasons){
-      const names=[...TALLY.map(([k])=>k),...Object.keys(s.t.counts).filter(k=>!TALLY.some(([n])=>n===k))];
-      names.forEach(k=>out.push([label(s.key),k,s.t.counts[k]||0]));
-      out.push([label(s.key),"Total",names.reduce((n,k)=>n+(s.t.counts[k]||0),0)]);
+      const names=tallyNames(s.t);
+      names.forEach(k=>out.push([seasonLabel(s.key),k,s.t.counts[k]||0]));
+      out.push([seasonLabel(s.key),"Total",names.reduce((n,k)=>n+(s.t.counts[k]||0),0)]);
     }
-    out.push([],["COUNTER TAPS"],["Date","Time","Season","Species","Change","Lake","DNR ID"]);
-    for(const s of seasons)for(const e of (s.t.events||[])){const d=new Date(e.t);out.push([localDate(d),`${pad(d.getHours())}:${pad(d.getMinutes())}`,label(s.key),e.sp,e.d>0?1:-1,lakeName(e.lake),e.lake||""]);}
+    out.push([],["COUNTER TAPS"],TAP_HEAD);
+    for(const s of seasons)for(const e of (s.t.events||[]))out.push(tapRow(s.key,e));
   }
   const csv="﻿"+out.map(r=>r.map(csvCell).join(",")).join("\r\n");
   const name=`bite-book-${localDate(new Date())}.csv`, file=new File([csv],name,{type:"text/csv"});
   // iPhone: the share sheet lets you save it to Files, AirDrop it, or email it to yourself
   if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:"Bite Book backup"});return;}catch(e){if(e.name==="AbortError")return;}}
   const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
+}
+
+/* ---------- Google Sheet sync ----------
+   Once the link is pasted in, every new, edited, moved or deleted pin and every counter tap goes to the Fishing
+   Database Sheet whenever the phone has signal, with nothing to remember. The Sheet's own script
+   (Ice App\sheet\bite-book-sheet.gs) writes one row per pin and per tap, with the whole record in a hidden Data
+   column, so a new phone can be restored from the Sheet.
+   How it knows what to send (think of a "last sent" column beside each row):
+   - pins: syncMap keeps a short fingerprint of each pin as last sent; any pin whose fingerprint differs goes again.
+     That catches every kind of change, even a lure renamed in the tackle editor.
+   - counter taps: they're only ever added, never edited, so syncTaps just counts how many of each season's taps
+     have gone. A tap's ID on the Sheet is its exact time, so sending one twice never makes a duplicate row.
+   - deleted pins wait in syncDeleted until the Sheet confirms it moved them to its Ice Deleted tab.
+   The request is sent as plain text: that skips the browser's pre-check, which Apps Script can't answer. */
+function fingerprint(c){const r=record(c);delete r.synced;const s=JSON.stringify(r);let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return h.toString(36)+"."+s.length.toString(36);}
+const syncPending=()=>catches.map(c=>({c,sig:fingerprint(c)})).filter(x=>syncMap[x.c.id]!==x.sig);
+const tapsWaiting=()=>Math.max(0,tally.events.length-(syncTaps[tallySeason.key]||0));
+const syncWaiting=()=>syncUrl?syncPending().length+syncDeleted.length+tapsWaiting():0;
+const tapId=e=>`${e.t} ${e.sp} ${e.d>0?1:-1}`;
+const blank=row=>row.map(v=>v==null?"":v); // empty cells, never the word "null"
+// a burst of changes (a run of counter taps) goes as one request a few seconds after the last one
+function syncSoon(ms=1500){if(!syncUrl)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncNow(),ms);}
+async function syncNow(manual){
+  if(!syncUrl)return false;
+  if(syncBusy){syncAgain=true;return false;}
+  if(navigator.onLine===false){if(manual)toast("No signal right now. It'll sync when there is.");setSync();return false;}
+  syncBusy=true;
+  try{
+    const todo=syncPending(),dels=[...syncDeleted],seasons=await allTallies(),taps=[];
+    seasons.forEach(s=>{const ev=s.t.events||[];for(let i=Math.min(syncTaps[s.key]||0,ev.length);i<ev.length;i++)taps.push({key:s.key,i,e:ev[i]});});
+    if(!todo.length&&!dels.length&&!taps.length&&!manual)return true;
+    setSync();
+    const n=Math.max(Math.ceil(todo.length/40),Math.ceil(taps.length/400),1); // keeps each request small
+    for(let b=0;b<n;b++){
+      const batch=todo.slice(b*40,b*40+40),tb=taps.slice(b*400,b*400+400),first=b===0;
+      const body={format:"bite-book-sync",v:1,app:APP_VERSION,head:CSV_HEAD,
+        catches:batch.map(x=>({id:x.c.id,row:blank(catchRow(x.c)),data:record(x.c)})),deleted:first?dels:[],
+        tapHead:TAP_HEAD,taps:tb.map(x=>({id:tapId(x.e),row:blank(tapRow(x.key,x.e)),data:{season:x.key,t:x.e.t,sp:x.e.sp,d:x.e.d>0?1:-1,lake:x.e.lake||null}})),
+        species:TALLY.map(([k])=>k)};
+      const r=await fetch(syncUrl,{method:"POST",body:JSON.stringify(body),cache:"no-store"});
+      const j=await r.json().catch(()=>null);
+      if(!j||!j.ok)throw new Error((j&&j.error)||"the Sheet didn't answer");
+      batch.forEach(x=>{syncMap[x.c.id]=x.sig;});
+      tb.forEach(x=>{if((syncTaps[x.key]||0)<x.i+1)syncTaps[x.key]=x.i+1;});
+      if(first){syncDeleted=syncDeleted.filter(id=>!dels.includes(id));kvSet("syncDeleted",syncDeleted);}
+      if(j.resend){syncMap={};syncTaps={};syncAgain=true;} // the Sheet started fresh tabs (new columns): send everything again
+      kvSet("syncMap",syncMap);kvSet("syncTaps",syncTaps);
+      if(j.resend)break;
+    }
+    syncInfo={okAt:Date.now()};kvSet("syncInfo",syncInfo);
+    if(manual)toast("Google Sheet is up to date");
+    return true;
+  }catch(e){
+    console.warn("Google Sheet sync:",e);
+    syncInfo={...syncInfo,failAt:Date.now(),error:String(e.message||e).slice(0,120)};kvSet("syncInfo",syncInfo);
+    if(manual)toast("Couldn't reach the Google Sheet. It'll try again later.");
+    return false;
+  }finally{
+    syncBusy=false;setSync();
+    if(syncAgain){syncAgain=false;setTimeout(()=>syncNow(),400);}
+  }
+}
+window.addEventListener("online",()=>syncNow());
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncNow();});
+function syncStatus(){
+  if(!syncUrl)return "";
+  if(syncBusy)return "Sending to the Google Sheet…";
+  const n=syncWaiting(),when=t=>timeLabel(new Date(t).toISOString());
+  if(!n)return syncInfo.okAt?`Up to date · last sync ${when(syncInfo.okAt)}`:"Connected";
+  return `${n} ${n===1?"change":"changes"} waiting for signal`+(syncInfo.failAt&&syncInfo.failAt>(syncInfo.okAt||0)?` · last try failed ${when(syncInfo.failAt)}`:"");
+}
+// Connecting checks the link first, so a typo, or Buck Book's link pasted by mistake, is caught on the spot.
+async function connectSync(url){
+  let j=null;
+  try{const r=await fetch(url+"?action=ping",{cache:"no-store"});j=await r.json();}catch(e){console.warn(e);}
+  if(!j)return "Couldn't reach that link. Check you have signal, and that the deployment's access is set to Anyone.";
+  if(!j.ok||j.app!=="bite-book")return "That link works, but it isn't Bite Book's Sheet script (is it Buck Book's?). Paste the link from the Fishing Database's deployment.";
+  if(url!==syncUrl){syncMap={};kvSet("syncMap",syncMap);syncDeleted=[];kvSet("syncDeleted",[]);syncTaps={};kvSet("syncTaps",syncTaps);} // a different Sheet gets everything
+  syncUrl=url;await kvSet("syncUrl",url);syncInfo={};kvSet("syncInfo",syncInfo);
+  toast(`Connected to "${String(j.sheet||"your Sheet").slice(0,40)}"`);
+  setSync();syncNow();
+  return "";
+}
+function disconnectSync(){syncUrl=null;req("kv","readwrite",s=>s.delete("syncUrl")).catch(()=>{});clearTimeout(syncTimer);setSync();toast("Google Sheet disconnected");}
+/* Restore from the Sheet: for a new phone, or after iOS clears the app's storage. It only adds; nothing on the
+   phone is deleted. A pin comes back if the phone doesn't have it, or if the Sheet's copy was edited more
+   recently. Counter taps are merged by their exact time, so taps already on the phone aren't counted twice. */
+const okId=id=>typeof id==="string"&&/^[A-Za-z0-9-]{6,64}$/.test(id);
+const str=(v,n=500)=>typeof v==="string"?v.slice(0,n):undefined;
+const num=v=>v===null||v===undefined||v===""?undefined:(isFinite(+v)?+v:undefined);
+function cleanCatch(r){
+  if(!r||!okId(r.id)||typeof r.lakeId!=="string"||!/^\d{8}$/.test(r.lakeId)||!isFinite(+r.x)||!isFinite(+r.y)||typeof r.createdAt!=="string")return null;
+  const c={id:r.id,lakeId:r.lakeId,lakeName:str(r.lakeName,80),x:+r.x,y:+r.y,lat:num(r.lat),lon:num(r.lon),band:str(r.band,20)??null,depthTyped:num(r.depthTyped),
+    species:str(r.species,40)||"Other",len:num(r.len),wt:num(r.wt),lure:str(r.lure,80)??null,variant:str(r.variant,80)??null,color:str(r.color,80)??null,
+    struct:Array.isArray(r.struct)?r.struct.filter(s=>typeof s==="string").map(s=>s.slice(0,60)):[],bottom:str(r.bottom,60)??null,notes:str(r.notes,2000)??"",
+    createdAt:r.createdAt.slice(0,40),updatedAt:str(r.updatedAt,40),gps:r.gps&&isFinite(+r.gps.acc)?{acc:+r.gps.acc}:null,synced:false};
+  Object.keys(c).forEach(k=>{if(c[k]===undefined)delete c[k];});
+  return c;
+}
+async function restoreFromSheet(){
+  if(!syncUrl)return;
+  if(navigator.onLine===false)return toast("Restoring needs signal");
+  toast("Reading the Google Sheet…");
+  let j;
+  try{const r=await fetch(syncUrl+"?action=all",{cache:"no-store"});j=await r.json();if(!j||!j.ok)throw new Error(j&&j.error);}
+  catch(e){console.error(e);return toast("Couldn't reach the Google Sheet");}
+  try{
+    let pins=0,taps=0;const gone=new Set(syncDeleted),edited=c=>c.updatedAt||c.createdAt||"";
+    for(const raw of (Array.isArray(j.catches)?j.catches:[])){
+      const c=cleanCatch(raw);if(!c||gone.has(c.id))continue;
+      const mine=catches.find(k=>k.id===c.id);
+      if(mine&&edited(mine)>=edited(c))continue;
+      if(mine)Object.assign(mine,c);else catches.push(c);
+      const k=mine||c;syncMap[k.id]=fingerprint(k);   // it's already on the Sheet as it is
+      await persist(k);pins++;
+    }
+    catches.sort((a,b)=>(a.createdAt||"").localeCompare(b.createdAt||""));
+    // counter taps, grouped by season
+    const bySeason={};
+    for(const t of (Array.isArray(j.taps)?j.taps:[])){
+      if(!t||typeof t.season!=="string"||!/^\d{4}-\d{2}$/.test(t.season)||typeof t.t!=="string"||isNaN(Date.parse(t.t))||typeof t.sp!=="string")continue;
+      (bySeason[t.season]=bySeason[t.season]||[]).push({t:t.t.slice(0,40),sp:t.sp.slice(0,30),d:+t.d>0?1:-1,lake:typeof t.lake==="string"&&/^\d{8}$/.test(t.lake)?t.lake:null});
+    }
+    for(const key of Object.keys(bySeason)){
+      const isCur=key===tallySeason.key,t=isCur?tally:((await kvGet("tally-"+key))||{counts:{},events:[]});
+      t.events=t.events||[];t.counts=t.counts||{};
+      const have=new Set(t.events.map(tapId)),add=bySeason[key].filter(e=>!have.has(tapId(e)));
+      if(!add.length)continue;
+      add.forEach(e=>{have.add(tapId(e));t.events.push(e);t.counts[e.sp]=Math.max(0,(t.counts[e.sp]||0)+e.d);});
+      t.events.sort((a,b)=>a.t.localeCompare(b.t));
+      await kvSet("tally-"+key,t);syncTaps[key]=0;taps+=add.length; // order changed: send the season again (no duplicates, the IDs match)
+    }
+    kvSet("syncMap",syncMap);kvSet("syncTaps",syncTaps);
+    renderPins();setSync();if(!$("#viewLog").hidden)renderLog();if(!$("#viewCount").hidden)renderCount();
+    toast(pins||taps?`Restored ${pins} pin${pins===1?"":"s"} and ${taps} counter tap${taps===1?"":"s"}`:"Nothing new on the Google Sheet: this phone already has it all");
+    syncNow();
+  }catch(e){console.error(e);toast("The Google Sheet's data couldn't be read");}
 }
 
 /* ---------- "saved on phone" sheet ---------- */
@@ -788,8 +956,14 @@ function openInfo(){
   sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><h3>Saved on this phone</h3><div class="sub"><span>${n} catch${n===1?"":"es"}${n?` on ${lakes} lake${lakes===1?"":"s"}`:""}</span></div></div>
   <div class="sheet-body info">
     <p>Everything you log saves on this iPhone the moment you tap Save, and it all works with no signal.</p>
-    <p><b>Google Sheet sync comes in the next update.</b> Until then, back up now and then: the button below makes a spreadsheet file you can save to Files or email to yourself.</p>
-    <button class="btn btn-save" type="button" id="iCsv">Back up pins and counts (CSV)</button>
+    ${syncUrl?`<div class="gsheet on"><b>Google Sheet: on</b><span>Every pin and counter tap is copied to your Fishing Database Sheet on its own whenever the phone has signal. Nothing to do.</span><span class="gsstat" id="gsStat">${escapeHTML(syncStatus())}</span>
+      <div class="gsbtns"><button type="button" class="btn btn-save mini" id="gsSync">Sync now</button><button type="button" class="btn btn-ghost mini" id="gsRestore">Restore from the Sheet</button></div>
+      <button type="button" class="gslink" id="gsOff">Disconnect</button></div>`
+    :`<div class="gsheet"><b>Google Sheet: off</b><span>Paste the web app link from the setup steps to copy every pin and counter tap to your Fishing Database Sheet automatically.</span>
+      <div class="gsbtns"><input type="url" id="gsUrl" placeholder="https://script.google.com/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Google Sheet web app link"><button type="button" class="btn btn-save mini" id="gsConnect">Connect</button></div>
+      <p class="err" id="gsErr" hidden></p></div>`}
+    <p>A spreadsheet file of every pin and count, to save to Files or email to yourself:</p>
+    <button class="btn ${syncUrl?"btn-ghost":"btn-save"}" type="button" id="iCsv">Back up pins and counts (CSV)</button>
     <p id="iStore" class="muted">Checking storage…</p>
     ${standalone?"":`<p class="warn"><b>You're in Safari, not the app.</b> Tap Share, then "Add to Home Screen", and always open Bite Book from that icon. Catches logged here in Safari stay in Safari.</p>`}
     <p class="muted">Bite Book ${escapeHTML(APP_VERSION)}</p>
@@ -798,6 +972,28 @@ function openInfo(){
   scr.appendChild(scrim);scr.appendChild(sh);
   sh.querySelector("#iClose").addEventListener("click",closeLakePicker);
   sh.querySelector("#iCsv").addEventListener("click",exportCSV);
+  if(syncUrl){
+    sh.querySelector("#gsSync").addEventListener("click",()=>syncNow(true));
+    sh.querySelector("#gsRestore").addEventListener("click",()=>{closeLakePicker();restoreFromSheet();});
+    // disconnecting takes two taps, like Delete
+    const off=sh.querySelector("#gsOff");
+    off.addEventListener("click",()=>{
+      if(!off.dataset.armed){off.dataset.armed="1";off.textContent="Tap again to stop syncing (nothing is deleted)";setTimeout(()=>{if(off.isConnected){delete off.dataset.armed;off.textContent="Disconnect";}},4000);return;}
+      disconnectSync();openInfo();
+    });
+  }else{
+    const go=sh.querySelector("#gsConnect"),inp=sh.querySelector("#gsUrl"),err=sh.querySelector("#gsErr");
+    const fail=m=>{err.textContent=m;err.hidden=false;go.disabled=false;go.textContent="Connect";};
+    go.addEventListener("click",async()=>{
+      const url=inp.value.trim();err.hidden=true;
+      if(!SYNC_RE.test(url))return fail("That isn't the web app link from the setup steps. It starts with https://script.google.com and ends with /exec.");
+      go.disabled=true;go.textContent="Checking…";
+      const m=await connectSync(url);
+      if(m)return fail(m);
+      if(sh.isConnected)openInfo();
+    });
+    inp.addEventListener("keydown",e=>{if(e.key==="Enter")go.click();});
+  }
   (async()=>{let t="Storage: can't tell on this browser.";try{if(navigator.storage&&navigator.storage.persisted){const ok=await navigator.storage.persisted();t=ok?"Storage is protected: iOS won't clear it to free up space.":(standalone?"Storage isn't protected yet. It will ask after your first save.":"Storage isn't protected in Safari. Use the Home Screen app.");}}catch(_){}const el=sh.querySelector("#iStore");if(el)el.textContent=t;})();
 }
 $("#syncPill").addEventListener("click",openInfo);
@@ -830,6 +1026,7 @@ const lastLake=await kvGet("lastLake");
 loadLake(LAKES.find(l=>l.id===lastLake)||LAKES[0]);
 if(catches.some(c=>c.lakeId===cur.id))$("#hint").hidden=true;
 setSync();
+syncNow(); // anything logged with no signal goes to the Sheet now
 $("#boot").remove();
 if(!standalone){ // first visit in Safari: show how to install, since Safari and the icon keep separate data
   const b=document.createElement("div");b.className="installtip";
