@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-version="2026.12.09-0037">
+<html lang="en" data-version="2026.12.09-1603">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -49,10 +49,12 @@
   </div>
   <div class="view view-log" id="viewLog" hidden></div>
   <div class="view view-count" id="viewCount" hidden></div>
+  <div class="view view-count view-best" id="viewBest" hidden></div>
   <nav class="tabs" role="tablist">
     <button class="tab" role="tab" aria-selected="true" id="tabMap" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 4v14M15 6v14" stroke="currentColor" stroke-width="2"/></svg>Map</button>
     <button class="tab" role="tab" aria-selected="false" id="tabLog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>Log</button>
     <button class="tab" role="tab" aria-selected="false" id="tabCount" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M9 5v14M13 5v14M17 5v14M3 16 20 8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Counter</button>
+    <button class="tab" role="tab" aria-selected="false" id="tabBest" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 20h8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Bests</button>
     <button class="tab" role="tab" aria-selected="false" disabled type="button" title="Coming in a later update"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>Patterns</button>
   </nav>
   <div class="boot" id="boot"><b>Bite Book</b><span>Loading your lakes…</span></div>

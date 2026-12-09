@@ -771,16 +771,92 @@ async function tallyTap(row,k,d){
   if(navigator.vibrate)navigator.vibrate(12);
 }
 
+
+/* ---------- personal bests ---------- */
+/* One row per fish: the biggest one logged on any lake, any winter. "Biggest" means longest; weight decides a tie,
+   and is used alone when a fish has no length. Devin can type his own best instead (a fish from before the app, or
+   a number he wants to correct). That entry is kept in kv "bests" and wins until he removes it. If a pin logged or
+   edited after the entry beats it, the row says so and offers to switch. An older bigger pin doesn't trigger the note,
+   because typing a smaller number over it was a deliberate correction. Counter taps carry no size, so only pins count. */
+let bests=(await kvGet("bests").catch(()=>null))||{};   // species -> { len, wt, date "YYYY-MM-DD", lake, notes, at }
+const BEST_SKIP=new Set(["Other","No bite"]);
+const pos=v=>{const n=parseFloat(v);return n>0?n:0;};
+// is fish a bigger than fish b? (each is { len, wt })
+function biggerFish(a,b){
+  const al=pos(a.len),bl=pos(b.len),aw=pos(a.wt),bw=pos(b.wt);
+  if(al&&bl)return al!==bl?al>bl:aw>bw;
+  if(aw&&bw&&!al&&!bl)return aw>bw;
+  if(al!==bl)return al>bl;           // a length beats no length
+  return aw>bw;
+}
+function loggedBest(sp){let top=null;for(const c of catches)if(c.species===sp&&(pos(c.len)||pos(c.wt))&&(!top||biggerFish(c,top)))top=c;return top;}
+const bestSpecies=()=>{const s=new Set([...catches.map(c=>c.species),...Object.keys(bests)].filter(x=>x&&!BEST_SKIP.has(x)));
+  const i=x=>{const n=ORDER.indexOf(x);return n<0?999:n;};return [...s].sort((a,b)=>i(a)-i(b)||a.localeCompare(b));};
+const dayLabel=ymd=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd||"");return m?new Date(+m[1],m[2]-1,+m[3]).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}):"";};
+const sizeBits=f=>[pos(f.len)?`${f.len}"`:"",pos(f.wt)?`${f.wt} lb`:""];
+// what each row shows: the typed entry if there is one, else the biggest logged pin
+function bestFor(sp){
+  const m=bests[sp],l=loggedBest(sp);
+  if(m)return{sp,len:m.len,wt:m.wt,when:dayLabel(m.date),where:m.lake||"",manual:true,logged:l,beaten:!!(l&&biggerFish(l,m)&&(l.updatedAt||l.createdAt||"")>(m.at||""))};
+  if(l)return{sp,len:l.len,wt:l.wt,when:dayLabel(localDate(new Date(l.createdAt))),where:l.lakeName||lakeNameOf(l.lakeId),manual:false,logged:l};
+  return{sp,none:true,count:catches.filter(c=>c.species===sp).length};
+}
+function renderBests(){
+  const v=$("#viewBest"),rows=bestSpecies().map(bestFor),n=rows.filter(r=>!r.none).length;
+  v.innerHTML=`<div class="tally-total"><small>Personal bests</small><span>All lakes, all winters</span><b>${n}</b><em>Your biggest of each fish. Tap one to type in a different length or weight.</em></div>`+
+   rows.map(r=>{const [L,W]=r.none?["",""]:sizeBits(r);
+     return `<button class="best-row" type="button" data-sp="${escapeHTML(r.sp)}">${fishSVG(r.sp).replace("<svg",'<svg class="fish"')}<span class="nm">${escapeHTML(r.sp)}<small>${r.none?`${r.count} logged, no size yet. Tap to add one.`:escapeHTML([r.where,r.when].filter(Boolean).join(" · "))}</small>${r.manual?'<small class="tag">Your entry</small>':""}</span><span class="bsz">${r.none?"<b>–</b>":`<b>${escapeHTML(L||W)}</b>${L&&W?`<em>${escapeHTML(W)}</em>`:""}`}</span>${r.beaten?`<span class="beat">A logged catch is bigger: ${escapeHTML(sizeBits(r.logged).filter(Boolean).join(" · "))}. Tap to switch.</span>`:""}</button>`;}).join("")+
+   (rows.length?"":`<p class="tally-note">No sizes yet. Add a length or weight when you log a catch, and your biggest of each fish shows up here.</p>`)+
+   `<button class="btn btn-ghost best-add" type="button" id="bAdd">Add a best for another fish</button>`;
+  v.querySelectorAll(".best-row").forEach(b=>b.addEventListener("click",()=>openBest(b.dataset.sp)));
+  v.querySelector("#bAdd").addEventListener("click",()=>openBest(null));
+}
+function closeBest(){document.querySelectorAll("#screen .bestsheet, #screen .bestscrim").forEach(e=>e.remove());}
+function openBest(sp){
+  closeBest();
+  const scr=$("#screen"),m=sp&&bests[sp],l=sp&&loggedBest(sp);
+  const pre=m||(l?{len:l.len,wt:l.wt,date:localDate(new Date(l.createdAt)),lake:l.lakeName||lakeNameOf(l.lakeId),notes:""}:{len:"",wt:"",date:localDate(new Date()),lake:cur?lakeTitle(cur):"",notes:""});
+  const others=ORDER.filter(s=>!bestSpecies().includes(s));
+  const scrim=document.createElement("div");scrim.className="scrim bestscrim";scrim.addEventListener("click",closeBest);
+  const sh=document.createElement("div");sh.className="sheet bestsheet";sh.setAttribute("role","dialog");sh.setAttribute("aria-label","Personal best");
+  const lt=l?sizeBits(l).filter(Boolean).join(" · "):"";
+  sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><h3>${sp?escapeHTML(sp):"Add a best"}</h3><div class="sub"><span>${sp?(m?"Your entry":l?"Biggest logged catch":"No size logged yet"):"Pick the fish, then its size"}</span></div></div>
+  <div class="sheet-body">
+    ${sp?(FISHPIC[sp]?`<div class="wrevhero" aria-hidden="true">${fishSVG(sp)}</div>`:""):`<div class="wwrap" role="group" aria-label="Fish">${others.map(s=>`<button class="chip" type="button" data-pick="${escapeHTML(s)}" aria-pressed="false">${escapeHTML(s)}</button>`).join("")}</div>`}
+    <div class="wsize"><label for="bLen">Length<span class="bigin"><input id="bLen" inputmode="decimal" autocomplete="off" placeholder="–" value="${escapeHTML(pre.len)}"><em>in</em></span></label><label for="bWt">Weight<span class="bigin"><input id="bWt" inputmode="decimal" autocomplete="off" placeholder="–" value="${escapeHTML(pre.wt)}"><em>lb</em></span></label></div>
+    <div class="notes bestmeta"><label for="bDate">Date caught<input id="bDate" type="date" value="${escapeHTML(pre.date)}"></label><label for="bLake">Where<input id="bLake" autocomplete="off" value="${escapeHTML(pre.lake)}" placeholder="Lake"></label><label for="bNotes">Notes<input id="bNotes" autocomplete="off" value="${escapeHTML(pre.notes)}" placeholder="Optional"></label></div>
+    <p class="bestinfo">${m?(l?`Your biggest logged ${escapeHTML(sp)} is ${escapeHTML(lt)}. Your entry shows instead until you remove it.`:`No ${escapeHTML(sp)} with a size is logged yet, so your entry is the best.`):(l?`From your pin on ${escapeHTML(pre.lake)}. Saving here keeps your numbers as this fish's best. The pin itself doesn't change.`:`Kept on this phone. If you later log a bigger one, this row will offer to switch.`)}</p>
+    ${m?`<button class="btn btn-ghost best-clear" type="button" id="bClear">${l?`Use my logged catch instead (${escapeHTML(lt)})`:"Remove my entry"}</button>`:""}
+  </div>
+  <div class="sheet-foot"><button class="btn btn-ghost" type="button" id="bCancel">Cancel</button><button class="btn btn-save final" type="button" id="bSave">Save best</button></div>`;
+  scr.appendChild(scrim);scr.appendChild(sh);
+  let pick=sp;
+  sh.querySelectorAll("[data-pick]").forEach(b=>b.addEventListener("click",()=>{pick=b.dataset.pick;sh.querySelectorAll("[data-pick]").forEach(o=>o.setAttribute("aria-pressed",o===b));}));
+  sh.querySelector("#bCancel").addEventListener("click",closeBest);
+  const clr=sh.querySelector("#bClear");
+  if(clr)clr.addEventListener("click",()=>{delete bests[sp];kvSet("bests",bests);closeBest();renderBests();toast(l?"Back to your logged catch":"Entry removed");});
+  sh.querySelector("#bSave").addEventListener("click",()=>{
+    const g=id=>sh.querySelector(id).value.trim(),len=g("#bLen"),wt=g("#bWt");
+    if(!pick){toast("Pick a fish first");return;}
+    if(!len&&!wt){toast("Add a length or a weight");return;}
+    if(len&&!(+len>0)){toast("Length should be a number of inches, like 19.5.");return;}
+    if(wt&&!(+wt>0)){toast("Weight should be a number of pounds, like 3.4.");return;}
+    bests[pick]={len,wt,date:g("#bDate"),lake:g("#bLake"),notes:g("#bNotes"),at:new Date().toISOString()};
+    kvSet("bests",bests);askPersist();closeBest();renderBests();toast("Best saved on phone");
+  });
+}
 function showTab(t){
-  $("#viewMap").hidden=t!=="map";$("#viewLog").hidden=t!=="log";$("#viewCount").hidden=t!=="count";
-  $("#tabMap").setAttribute("aria-selected",t==="map");$("#tabLog").setAttribute("aria-selected",t==="log");$("#tabCount").setAttribute("aria-selected",t==="count");
+  $("#viewMap").hidden=t!=="map";$("#viewLog").hidden=t!=="log";$("#viewCount").hidden=t!=="count";$("#viewBest").hidden=t!=="best";closeBest();
+  ["Map","Log","Count","Best"].forEach(k=>$("#tab"+k).setAttribute("aria-selected",t===k.toLowerCase()));
   if(t==="log"){closeSheetIfOpen();renderLog();}
   if(t==="count"){closeSheetIfOpen();closeDetail();renderCount();}
+  if(t==="best"){closeSheetIfOpen();closeDetail();renderBests();}
 }
 function closeSheetIfOpen(){if(adjust){if(adjust.kind==="new")adjust.target.opened=false;cancelAdjust();} if(draft)cancelSheet();}
 $("#tabMap").addEventListener("click",()=>showTab("map"));
 $("#tabLog").addEventListener("click",()=>showTab("log"));
 $("#tabCount").addEventListener("click",()=>showTab("count"));
+$("#tabBest").addEventListener("click",()=>showTab("best"));
 
 /* ---------- map events ---------- */
 /* One-finger drag pans the map (or nudges the pin in adjust mode), two fingers pinch-zoom,
@@ -886,7 +962,7 @@ async function allTallies(){
 async function exportCSV(){
   const seasons=await allTallies();
   const anyCount=seasons.some(s=>Object.values(s.t.counts).some(n=>n>0)||(s.t.events||[]).length);
-  if(!catches.length&&!anyCount){toast("Nothing to back up yet");return;}
+  if(!catches.length&&!anyCount&&!Object.keys(bests).length){toast("Nothing to back up yet");return;}
   const rows=catches.slice().sort((a,b)=>(a.createdAt||"").localeCompare(b.createdAt||"")).map(catchRow);
   const out=[CSV_HEAD,...rows];
   if(anyCount){
@@ -899,6 +975,10 @@ async function exportCSV(){
     out.push([],["COUNTER TAPS"],TAP_HEAD);
     for(const s of seasons)for(const e of (s.t.events||[]))out.push(tapRow(s.key,e));
   }
+  // personal bests, as the Bests tab shows them (a typed entry or the biggest logged pin)
+  const pb=bestSpecies().map(bestFor).filter(r=>!r.none);
+  if(pb.length){out.push([],["PERSONAL BESTS"],["Species","Length (in)","Weight (lb)","Date","Lake","Source","Notes"]);
+    for(const r of pb){const m=r.manual?bests[r.sp]:null;out.push([r.sp,r.len||"",r.wt||"",m?m.date:localDate(new Date(r.logged.createdAt)),r.where,m?"Typed in":"Logged pin",m?m.notes:""]);}}
   const csv="﻿"+out.map(r=>r.map(csvCell).join(",")).join("\r\n");
   const name=`bite-book-${localDate(new Date())}.csv`, file=new File([csv],name,{type:"text/csv"});
   // iPhone: the share sheet lets you save it to Files, AirDrop it, or email it to yourself
@@ -1037,7 +1117,7 @@ async function restoreFromSheet(){
       await kvSet("tally-"+key,t);syncTaps[key]=0;taps+=add.length; // order changed: send the season again (no duplicates, the IDs match)
     }
     kvSet("syncMap",syncMap);kvSet("syncTaps",syncTaps);
-    renderPins();setSync();if(!$("#viewLog").hidden)renderLog();if(!$("#viewCount").hidden)renderCount();
+    renderPins();setSync();if(!$("#viewLog").hidden)renderLog();if(!$("#viewCount").hidden)renderCount();if(!$("#viewBest").hidden)renderBests();
     toast(pins||taps?`Restored ${pins} pin${pins===1?"":"s"} and ${taps} counter tap${taps===1?"":"s"}`:"Nothing new on the Google Sheet: this phone already has it all");
     syncNow();
   }catch(e){console.error(e);toast("The Google Sheet's data couldn't be read");}
