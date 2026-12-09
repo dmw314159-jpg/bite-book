@@ -3,12 +3,15 @@
    from that copy, with or without signal. build-app.ps1 changes VERSION on every build, which makes
    the phone fetch the new files once and drop the old copy. Your catches are not in here: they live
    in the app's own storage (IndexedDB) and are never touched by an update. */
-const VERSION = "2026.12.08-2335";
+const VERSION = "2026.12.09-0037";
 const CACHE = "bitebook-" + VERSION;
 const FILES = [
   "./", "index.html", "app.css", "app.js", "manifest.webmanifest",
   "data/lakes.json", "data/tackle-seed.json",
-  "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png"
+  "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
+  // realistic fish pictures (2026-12-09), used in both looks
+  ...["walleye", "yellow-perch", "black-crappie", "bluegill", "northern-pike", "largemouth-bass", "smallmouth-bass", "pumpkinseed",
+      "muskellunge", "tiger-muskie", "lake-trout", "brook-trout", "rock-bass", "white-bass", "channel-catfish"].map(f => "fish/" + f + ".png")
 ];
 const FONTS = "bitebook-fonts"; // Google Fonts, cached the first time they load so the look survives offline
 

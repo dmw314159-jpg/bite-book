@@ -104,8 +104,14 @@ const FISH={
  "No bite":{skunk:true}
 };
 // species offered = that lake's DNR survey list, mapped to the drawings we have, plus Other and No bite
-const DNRMAP={"walleye":"Walleye","yellow perch":"Yellow Perch","black crappie":"Black Crappie","bluegill":"Bluegill","northern pike":"Northern Pike","largemouth bass":"Largemouth Bass","smallmouth bass":"Smallmouth Bass","pumpkinseed":"Pumpkinseed","muskellunge":"Muskellunge","tiger muskellunge":"Tiger Muskie"};
-const ORDER=["Walleye","Yellow Perch","Black Crappie","Bluegill","Northern Pike","Largemouth Bass","Smallmouth Bass","Pumpkinseed","Muskellunge","Tiger Muskie"];
+const DNRMAP={"walleye":"Walleye","yellow perch":"Yellow Perch","black crappie":"Black Crappie","bluegill":"Bluegill","northern pike":"Northern Pike","largemouth bass":"Largemouth Bass","smallmouth bass":"Smallmouth Bass","pumpkinseed":"Pumpkinseed","muskellunge":"Muskellunge","tiger muskellunge":"Tiger Muskie","lake trout":"Lake Trout","brook trout":"Brook Trout","rock bass":"Rock Bass","white bass":"White Bass","channel catfish":"Channel Catfish"};
+const ORDER=["Walleye","Yellow Perch","Black Crappie","Bluegill","Northern Pike","Largemouth Bass","Smallmouth Bass","Pumpkinseed","Muskellunge","Tiger Muskie","Lake Trout","Brook Trout","Rock Bass","White Bass","Channel Catfish"];
+/* Realistic fish pictures (2026-12-09), used in both looks. Made by Devin in an image generator, cut to transparent
+   PNGs in app/fish/. A species without a picture falls back to its drawn cartoon fish below. */
+const FISHPIC={"Walleye":"walleye","Yellow Perch":"yellow-perch","Black Crappie":"black-crappie","Bluegill":"bluegill","Northern Pike":"northern-pike","Largemouth Bass":"largemouth-bass","Smallmouth Bass":"smallmouth-bass","Pumpkinseed":"pumpkinseed","Muskellunge":"muskellunge","Tiger Muskie":"tiger-muskie","Lake Trout":"lake-trout","Brook Trout":"brook-trout","Rock Bass":"rock-bass","White Bass":"white-bass","Channel Catfish":"channel-catfish"};
+/* The look: "natural" (modern natural, the default) or "cartoon". index.html sets it on <html> before the page draws. */
+const THEME=document.documentElement.dataset.theme==="cartoon"?"cartoon":"natural";
+function setTheme(t){try{localStorage.setItem("bb-theme",t);}catch(_){}location.reload();}
 function speciesFor(lake){const dnr=(lake.species||[]).map(s=>s.trim());return ORDER.filter(s=>dnr.some(d=>DNRMAP[d]===s)).concat(["Other","No bite"]);}
 
 /* ---------- drawings ---------- */
@@ -155,9 +161,14 @@ function lureSVG(cat,sub,colorName){
     else if(/wiggler/.test(v)) g+=hook+[40,52].map(x=>grub(x,"#C99A62","#8A6236","#5A3E22")+`<path d="M${x-6} 13 l-3 -2 M${x-6} 17 l-3 0 M${x+6} 13 l3 -2 M${x+6} 17 l3 0" stroke="#8A6236" stroke-width="1" stroke-linecap="round"/>`).join("");
     else { const n=/spike|maggot/.test(v)?3:2, col=n===3?"#F4EEDC":"#F4E3B8"; g+=hook; for(let i=0;i<n;i++) g+=grub(40+i*10,col,"#D2BE8A","#5A4A3A"); }
   }
+  if(THEME==="natural"){ // same shapes, lit like real metal and paint: a soft highlight from the top left and a small shadow
+    const f="lf"+(++uid);
+    return `<svg viewBox="0 0 100 46" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><filter id="${f}" x="-15%" y="-25%" width="130%" height="160%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/><feSpecularLighting in="b" surfaceScale="3.2" specularConstant=".85" specularExponent="16" lighting-color="#FFFFFF" result="s"><feDistantLight azimuth="225" elevation="48"/></feSpecularLighting><feComposite in="s" in2="SourceAlpha" operator="in" result="s2"/><feComposite in="SourceGraphic" in2="s2" operator="arithmetic" k1="0" k2="1" k3=".6" k4="0" result="lit"/><feDropShadow in="lit" dx="0" dy="1.3" stdDeviation="1.1" flood-color="#1E2620" flood-opacity=".28"/></filter></defs><g filter="url(#${f})">${g}</g></svg>`;
+  }
   return `<svg viewBox="0 0 100 46" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${g}</svg>`;
 }
 function fishSVG(name){
+  if(FISHPIC[name]) return `<svg viewBox="0 0 100 50" aria-hidden="true"><image href="fish/${FISHPIC[name]}.png" x="0" y="2.7" width="100" height="44.6" preserveAspectRatio="xMidYMid meet"/></svg>`;
   const f=FISH[name]; const id="fc"+(++uid);
   if(!f||f.skunk) return `<svg viewBox="0 0 100 50" aria-hidden="true"><ellipse cx="50" cy="30" rx="30" ry="11" fill="#EAF4F5"/><ellipse cx="50" cy="29" rx="22" ry="7.5" fill="#2B5D6B"/><path d="M38 28 q6-3 12 0 q6 3 12 0" fill="none" stroke="#7FC2C7" stroke-width="1.6" stroke-linecap="round"/><g class="hk"><path d="M50 4 v18"/></g><text x="66" y="16" font-family="Fredoka, sans-serif" font-size="11" font-weight="600" fill="#7E95A0">z z</text></svg>`;
   const body="M10 25 C22 9 60 8 77 22 L77 28 C60 42 22 41 10 25Z";
@@ -297,7 +308,7 @@ function drawMap(){
   // trees on shore
   let trees=[];for(let i=0;i<600&&trees.length<34;i++){const x=8+R()*(W-16),y=14+R()*(H-28);const near=[[0,0],[10,0],[-10,0],[0,10],[0,-12]].every(o=>depthAt(x+o[0],y+o[1])===null);if(!near)continue;let close=false;for(let a=0;a<360;a+=45){if(depthAt(x+Math.cos(a*Math.PI/180)*28,y+Math.sin(a*Math.PI/180)*28)!==null){close=true;break;}}if(close&&!trees.some(t=>Math.hypot(t[0]-x,t[1]-y)<15))trees.push([x,y]);}
   // trees shrink a little as you zoom (.tsc), so the shore doesn't turn into a wall of giant pines
-  trees.sort((a,b)=>a[1]-b[1]).forEach(([x,y],i)=>{const k=.8+R()*.5;s+=`<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><g class="tsc"><g transform="scale(${k.toFixed(2)})"><rect class="trunk" x="-1.4" y="2" width="2.8" height="5"/><path class="${i%3?"tree-a":"tree-b"}" d="M0 -14 L8 3 L-8 3Z"/><path d="M0 -14 L-8 3 L-3 3Z" fill="#fff" opacity=".22"/><path d="M-2.6 -8.5 L0 -14 L2.6 -8.5 Q0 -7.5 -2.6 -8.5Z" fill="#fff"/></g></g></g>`;});
+  trees.sort((a,b)=>a[1]-b[1]).forEach(([x,y],i)=>{const k=.8+R()*.5;s+=`<g class="tree" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><g class="tsc"><g transform="scale(${k.toFixed(2)})"><rect class="trunk" x="-1.4" y="2" width="2.8" height="5"/><path class="${i%3?"tree-a":"tree-b"}" d="M0 -14 L8 3 L-8 3Z"/><path d="M0 -14 L-8 3 L-3 3Z" fill="#fff" opacity=".22"/><path d="M-2.6 -8.5 L0 -14 L2.6 -8.5 Q0 -7.5 -2.6 -8.5Z" fill="#fff"/></g></g></g>`;});
   s+=`<g id="pins"></g><g id="me"></g>`;
   svg.innerHTML=s;
 }
@@ -523,7 +534,7 @@ function renderStep(){
       ["spot","Structure",escapeHTML([[...draft.struct].join(", "),draft.bottom].filter(Boolean).join(" · "))||"Not recorded"]];
     if(draft.species!=="No bite")rows.push(["size","Size",size||"Not recorded"]);
     rows.push(["size","Notes",draft.notes?escapeHTML(draft.notes):"None"]);
-    h=`<div class="wrevs">${rows.map(r=>`<button class="wrev${r[2]==="Not recorded"||r[2]==="None"?" empty":""}" type="button" data-go="${r[0]}"><span class="k">${r[1]}</span><span class="v">${r[2]}</span><i>›</i></button>`).join("")}</div>`+(editingOld?"":`<button class="gslink wcenter" type="button" id="wMove">Move the pin</button>`);
+    h=(FISHPIC[draft.species]?`<div class="wrevhero" aria-hidden="true">${fishSVG(draft.species)}</div>`:"")+`<div class="wrevs">${rows.map(r=>`<button class="wrev${r[2]==="Not recorded"||r[2]==="None"?" empty":""}" type="button" data-go="${r[0]}"><span class="k">${r[1]}</span><span class="v">${r[2]}</span><i>›</i></button>`).join("")}</div>`+(editingOld?"":`<button class="gslink wcenter" type="button" id="wMove">Move the pin</button>`);
   }
   body.innerHTML=`<div class="wpane${wiz.dir<0?" back":""}">${h}</div>`;body.scrollTop=0;
   // wire up this screen
@@ -560,8 +571,8 @@ function updateFoot(){
   const sh=$("#screen .sheet.wiz");if(!sh||!wiz)return;
   const st=wiz.step,back=sh.querySelector("#wBack"),next=sh.querySelector("#wNext");
   back.textContent=wiz.hist.length?"Back":"Cancel";
-  if(st==="review"){next.hidden=false;next.classList.remove("skip");next.textContent=draft.editingId?"Save changes":"Save catch";return;}
-  next.hidden=st==="fish"&&!draft.species;
+  if(st==="review"){next.hidden=false;next.classList.remove("skip");next.classList.add("final");next.textContent=draft.editingId?"Save changes":"Save catch";return;}
+  next.classList.remove("final");next.hidden=st==="fish"&&!draft.species;
   const picked={fish:!!draft.species,type:!!draft.lure,version:!!draft.variant,color:!!draft.color,spot:!!(draft.depthTyped||draft.struct.size||draft.bottom),size:!!(draft.len||draft.wt||draft.notes)}[st];
   next.textContent=picked?"Next ›":"Skip ›";
   next.classList.toggle("skip",!picked);
@@ -1042,6 +1053,7 @@ function openInfo(){
   sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><h3>Saved on this phone</h3><div class="sub"><span>${n} catch${n===1?"":"es"}${n?` on ${lakes} lake${lakes===1?"":"s"}`:""}</span></div></div>
   <div class="sheet-body info">
     <p>Everything you log saves on this iPhone the moment you tap Save, and it all works with no signal.</p>
+    <div class="lookpick"><b>Look</b><div class="lookbtns" role="group" aria-label="Look"><button type="button" class="chip" data-look="natural" aria-pressed="${THEME==="natural"}">Modern natural</button><button type="button" class="chip" data-look="cartoon" aria-pressed="${THEME==="cartoon"}">Cartoon</button></div><span>Only changes how the app looks. Your catches and counts stay the same.</span></div>
     ${syncUrl?`<div class="gsheet on"><b>Google Sheet: on</b><span>Every pin and counter tap is copied to your Fishing Database Sheet on its own whenever the phone has signal. Nothing to do.</span><span class="gsstat" id="gsStat">${escapeHTML(syncStatus())}</span>
       <div class="gsbtns"><button type="button" class="btn btn-save mini" id="gsSync">Sync now</button><button type="button" class="btn btn-ghost mini" id="gsRestore">Restore from the Sheet</button></div>
       <button type="button" class="gslink" id="gsOff">Disconnect</button></div>`
@@ -1058,6 +1070,7 @@ function openInfo(){
   scr.appendChild(scrim);scr.appendChild(sh);
   sh.querySelector("#iClose").addEventListener("click",closeLakePicker);
   sh.querySelector("#iCsv").addEventListener("click",exportCSV);
+  sh.querySelectorAll("[data-look]").forEach(b=>b.addEventListener("click",()=>{if(b.dataset.look!==THEME)setTheme(b.dataset.look);}));
   if(syncUrl){
     sh.querySelector("#gsSync").addEventListener("click",()=>syncNow(true));
     sh.querySelector("#gsRestore").addEventListener("click",()=>{closeLakePicker();restoreFromSheet();});
