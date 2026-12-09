@@ -227,3 +227,59 @@ button{-webkit-user-select:none;user-select:none}
 .gslink{justify-self:start;border:0;background:none;color:#4A5A6A;font:700 .78rem var(--font-body);text-decoration:underline;padding:6px 0;cursor:pointer;min-height:32px}
 .gslink[data-armed]{color:#C23E22}
 .btn:disabled{opacity:.6}
+/* ===== tap-through catch form (2026-12-08): one question per screen, big targets for gloves ===== */
+.sheet.wiz{height:94%;max-height:none;grid-template-rows:auto minmax(0,1fr) auto} /* minmax: a long screen scrolls inside instead of pushing the buttons off the bottom */
+.whead{display:flex;align-items:center;gap:8px;min-height:36px}
+.wprog{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
+.wdots{display:flex;gap:4px}
+.wdots i{width:18px;height:6px;border-radius:3px;background:#DCEBEA;display:block}
+.wdots i.done{background:#9ED9D3}.wdots i.on{background:#1FA39A;width:26px}
+.wstep{font:800 .7rem var(--font-body);color:#6A7A88;white-space:nowrap}
+.wx{border:0;background:#EEF6F6;border-radius:50%;width:40px;height:40px;cursor:pointer;font:700 1.2rem/1 var(--font-body);color:#1E2A3A;flex:0 0 auto}
+.wx[data-armed]{width:auto;border-radius:12px;padding:0 12px;background:#FFF4F1;color:#B23A26;font-size:.8rem}
+.sheet.wiz h3{font-size:1.5rem;margin-top:4px}
+.sheet.wiz h3:focus{outline:none}
+.wpane{display:grid;gap:14px;align-content:start;animation:wIn .2s ease-out both}
+.wpane.back{animation-name:wBack}
+@keyframes wIn{from{transform:translateX(28px);opacity:0}to{transform:none;opacity:1}}
+@keyframes wBack{from{transform:translateX(-28px);opacity:0}to{transform:none;opacity:1}}
+.wgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 16px}
+.wgrid .card-chip{min-height:104px;padding:10px 8px;gap:4px;font-size:.95rem;border-radius:20px;align-content:center}
+.wgrid .card-chip svg{width:100%;max-width:130px;height:56px}
+.wlast{margin:0 16px;display:flex;align-items:center;gap:10px;text-align:left;border:2px solid #F6B731;background:#FFF8E7;border-radius:20px;padding:8px 14px;cursor:pointer;font:inherit;color:#1E2A3A;min-height:76px}
+.wlast svg{width:96px;height:48px;flex:0 0 auto}
+.wlast span{flex:1;display:grid;font-size:.82rem;line-height:1.25;color:#4A5A6A}
+.wlast small{font:800 .66rem var(--font-body);letter-spacing:.08em;text-transform:uppercase;color:#7A5200}
+.wlast b{font:600 1.08rem var(--font-display);color:#1E2A3A}
+.wlast i,.wrev i{font-style:normal;font:700 1.4rem var(--font-display);color:#9AAAB4}
+.wcenter{justify-self:center}
+.wrowhead{display:flex;justify-content:space-between;align-items:center;padding:0 16px;font:800 .72rem var(--font-body);color:#6A7A88;letter-spacing:.04em;text-transform:uppercase}
+.wlist{display:grid;gap:8px;padding:0 16px}
+.wlist .chip{width:100%;text-align:left;border-radius:16px;min-height:58px;font-size:1rem;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;white-space:normal}
+.wlist .chip small{font:700 .72rem var(--font-body);opacity:.75}
+.wswatches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:0 16px}
+.wswatches .swatch{max-width:none;min-height:96px;font-size:.8rem;padding:10px 6px 8px;border-radius:18px}
+.wswatches .swatch i{width:48px;height:48px}
+.wswatches .empty-row,.wlist .empty-row{grid-column:1 / -1;padding:0}
+.wsec{display:grid;gap:8px}
+.wwrap{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px}
+.wwrap .chip{min-height:50px;font-size:.9rem}
+.stepper{display:grid;grid-template-columns:64px 1fr 64px;gap:10px;align-items:center;padding:0 16px}
+.stepper .tbtn{width:64px;height:64px;font-size:2rem}
+.stepval{display:flex;align-items:baseline;justify-content:center;gap:6px;background:#F7FBFB;border:2px solid #E1EEEE;border-radius:18px;padding:4px 12px;min-height:64px}
+.sheet .stepval input{border:0;background:none;padding:0;min-height:0;width:100%;max-width:140px;text-align:center;font:700 2rem/1.6 var(--font-display)}
+.stepval span,.bigin em{font:700 1rem var(--font-body);font-style:normal;color:#6A7A88}
+.wsize{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 16px}
+.wsize label{display:grid;gap:4px;font:700 .8rem var(--font-body);color:#4A5A6A}
+.bigin{display:flex;align-items:baseline;gap:6px;background:#F7FBFB;border:2px solid #E1EEEE;border-radius:18px;padding:4px 14px;min-height:72px}
+.sheet .bigin input{border:0;background:none;padding:0;min-height:0;width:100%;font:700 2rem/1.8 var(--font-display)}
+.wrevs{display:grid;gap:8px;padding:0 16px}
+.wrev{display:grid;grid-template-columns:84px 1fr auto;align-items:center;gap:8px;text-align:left;border:2px solid #E4F2F1;background:#fff;border-radius:16px;padding:10px 12px;cursor:pointer;font:inherit;color:#1E2A3A;min-height:60px}
+.wrev .k{font:800 .72rem var(--font-body);color:#6A7A88;text-transform:uppercase;letter-spacing:.05em}
+.wrev .v{font-weight:700;font-size:.95rem;line-height:1.3;display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.wrev .v svg{width:60px;height:30px;flex:0 0 auto}
+.wrev.empty .v{color:#9AAAB4;font-weight:600}
+.btn-save.skip{background:#1E2A3A;box-shadow:0 4px 0 #0E1724}
+/* toast: centered (the shared "up" animation used to wipe out the centering), and long messages wrap */
+.toast{white-space:normal;text-align:center;width:max-content;border-radius:16px;line-height:1.3;animation:toastIn .2s ease-out both}
+@keyframes toastIn{from{transform:translate(-50%,-12px);opacity:0}to{transform:translate(-50%,0);opacity:1}}

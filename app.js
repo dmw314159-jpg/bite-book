@@ -432,57 +432,146 @@ document.addEventListener("keydown",e=>{ // arrow keys nudge too (keyboard users
   e.preventDefault(); const s=screenScale()||1; nudgePin(k[0]*3/s,k[1]*3/s);
 });
 
+/* ---------- the catch form: a tap-through, one question per screen ----------
+   Fish → lure type → version → color → spot (depth, structure, bottom) → size and notes → check and save.
+   Tapping a choice moves straight on, so a usual catch is a few taps. Everything after the fish can be
+   skipped, and "Save now" works from any screen once a fish is picked. Editing a saved catch opens on the
+   check screen; each row there jumps to its question and comes back. Big targets, because of gloves. */
+const WSTEPS={fish:1,type:2,version:2,color:2,spot:3,size:4,review:5}, WGROUPS=["Fish","Lure","Spot","Size","Save"];
+let wiz=null; // {step, hist:[steps to go Back through], jump:step opened from the check screen, last:last lure, dir}
 function openSheet(){
   closeDetail();
-  draft.band=band(depthAt(draft.x,draft.y)); draft.opened=true;
-  const bandVal=draft.band?draft.band.replace(" ft","").replace("–","-"):"";
+  draft.band=band(depthAt(draft.x,draft.y));
+  const resume=wiz&&draft.opened; // coming back from "Move the pin": pick up on the same screen
+  if(!resume)wiz={step:draft.editingId?"review":"fish",hist:[],jump:null,dir:1,
+    last:!draft.editingId&&draft.lure?{lure:draft.lure,variant:draft.variant,color:draft.color}:null};
+  draft.opened=true;
   const scr=$("#screen");
-  const scrim=document.createElement("div");scrim.className="scrim";scrim.addEventListener("click",cancelSheet);
-  const sh=document.createElement("div");sh.className="sheet";sh.setAttribute("role","dialog");sh.setAttribute("aria-label","Log a catch");
-  const editingOld=!!draft.editingId;
-  sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><div class="headrow"><h3>${editingOld?"Edit catch":"Log a catch"}</h3>${editingOld?"":`<button class="linkbtn" type="button" id="bMove">Move pin</button>`}</div><div class="sub"><span>${timeLabel(draft.createdAt)}</span>${draft.band?`<span>Depth <b>~${draft.band}</b> (DNR map)</span>`:""}${draft.gps?`<span>From GPS ±${Math.round(draft.gps.acc*3.281)} ft</span>`:""}</div></div>
-  <div class="sheet-body">
-    <div class="field"><div class="flabel">Fish<small>From DNR survey of ${cur.name}</small></div><div class="scroller" id="spRow"></div></div>
-    <div class="field"><div class="flabel">Lure<span class="flr"><small id="lureStep">Type, then version, then color</small><button class="linkbtn" type="button" id="lureEditBtn" aria-pressed="false">Edit list</button></span></div>
-      <div class="lure-preview" id="lurePrev"></div>
-      <div class="scroller" id="typeRow"></div>
-      <div class="scroller" id="varRow"></div>
-      <div class="flabel" id="colLabel" style="font-size:.8rem"></div>
-      <div class="scroller" id="colRow"></div>
-      <div class="lure-editor" id="lureEditor" hidden></div>
-    </div>
-    <div class="field"><div class="flabel">Structure<small>Pick any that fit</small></div><div class="scroller" id="stRow" style="flex-wrap:wrap;overflow:visible"></div></div>
-    <div class="field"><div class="flabel">Bottom</div><div class="scroller" id="btRow"></div></div>
-    <div class="inrow"><label for="fDepth">Depth (ft)<input id="fDepth" inputmode="decimal" value="${escapeHTML(draft.depthTyped||bandVal)}"></label><label for="fLen">Length (in)<input id="fLen" inputmode="decimal" placeholder="opt." value="${escapeHTML(draft.len)}"></label><label for="fWt">Weight (lb)<input id="fWt" inputmode="decimal" placeholder="opt." value="${escapeHTML(draft.wt)}"></label></div>
-    <div class="notes"><label for="fNotes">Notes<textarea id="fNotes" placeholder="Marks on the flasher, jigging cadence, how it hit…">${escapeHTML(draft.notes)}</textarea></label></div>
-    <div class="err" id="fErr" hidden></div>
-  </div>
-  <div class="sheet-foot"><button class="btn btn-ghost" type="button" id="bCancel">Cancel</button><button class="btn btn-save" type="button" id="bSave">${editingOld?"Save changes":"Save catch"}</button></div>`;
+  const scrim=document.createElement("div");scrim.className="scrim"; // no tap-to-close: a gloved bump shouldn't lose a catch
+  const sh=document.createElement("div");sh.className="sheet wiz";sh.setAttribute("role","dialog");sh.setAttribute("aria-label",draft.editingId?"Edit catch":"Log a catch");
+  sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><div class="whead"><div class="wprog" id="wProg"></div><button class="linkbtn" type="button" id="wSaveNow" hidden>Save now</button><button class="wx" type="button" id="wClose" aria-label="Close">×</button></div><h3 id="wTitle" tabindex="-1"></h3><div class="sub" id="wSub"></div></div><div class="sheet-body" id="wBody"></div><div class="sheet-foot"><button class="btn btn-ghost" type="button" id="wBack">Back</button><button class="btn btn-save" type="button" id="wNext">Next ›</button></div>`;
   scr.appendChild(scrim);scr.appendChild(sh);
-  sh.querySelector("#bCancel").addEventListener("click",cancelSheet);
-  sh.querySelector("#bSave").addEventListener("click",saveSheet);
-  if(!editingOld)sh.querySelector("#bMove").addEventListener("click",()=>{closeSheet();enterAdjust(draft,"new",false);});
-  // typed fields are kept on the draft as you type, so a trip back to "Move pin" loses nothing
-  sh.querySelector("#fDepth").addEventListener("input",e=>{const v=e.target.value.trim();draft.depthTyped=v&&v!==bandVal?v:"";});
-  sh.querySelector("#fLen").addEventListener("input",e=>{draft.len=e.target.value.trim();});
-  sh.querySelector("#fWt").addEventListener("input",e=>{draft.wt=e.target.value.trim();});
-  sh.querySelector("#fNotes").addEventListener("input",e=>{draft.notes=e.target.value.trim();});
+  sh.querySelector("#wClose").addEventListener("click",e=>closeWizard(e.currentTarget));
+  sh.querySelector("#wSaveNow").addEventListener("click",saveSheet);
+  sh.querySelector("#wBack").addEventListener("click",wizBack);
+  sh.querySelector("#wNext").addEventListener("click",()=>{if(wiz.step==="review")saveSheet();else goStep(nextAfter(wiz.step));});
+  renderStep();
+}
+// closing a new catch that already has a fish takes two taps
+function closeWizard(b){
+  if(draft&&draft.species&&!draft.editingId&&!b.dataset.armed){b.dataset.armed="1";b.textContent="Discard this catch?";setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent="×";}},4000);return;}
+  cancelSheet();
+}
+function nextAfter(st){
+  let n;
+  if(st==="fish")n="type";
+  else if(st==="type")n=draft.lure?"version":"spot";
+  else if(st==="version"){const s=draft.variant?subBy(draft.lure,draft.variant):null;n=s&&s.colors.length?"color":"spot";}
+  else if(st==="color")n="spot";
+  else if(st==="spot")n=draft.species==="No bite"?"review":"size";
+  else n="review";
+  if(wiz.jump&&WSTEPS[n]!==WSTEPS[wiz.jump])n="review"; // opened from the check screen: go back there once that question is done
+  return n;
+}
+function goStep(n,fromReview){
+  if(!wiz||n===wiz.step)return;
+  wiz.hist.push(wiz.step);wiz.dir=1;
+  if(fromReview)wiz.jump=n;
+  if(n==="review"){wiz.jump=null;const i=wiz.hist.indexOf("review");if(i>=0)wiz.hist.length=i;} // Back from the check screen never loops through old jumps
+  wiz.step=n;renderStep();
+}
+function wizBack(){
+  if(!wiz.hist.length){closeWizard($("#wClose"));return;}
+  wiz.step=wiz.hist.pop();wiz.dir=-1;if(wiz.step==="review")wiz.jump=null;renderStep();
+}
+// a tap on a choice shows it picked for a moment, then moves on
+function autoNext(){const at=wiz.step;setTimeout(()=>{if(wiz&&wiz.step===at&&!lureEdit)goStep(nextAfter(at));},170);}
+function firstNum(s){const m=String(s||"").match(/\d+(\.\d+)?/);return m?+m[0]:null;}
+function renderStep(){
+  const sh=$("#screen .sheet.wiz");if(!sh)return;
   lureEdit=false;editing=null;
-  sh.querySelector("#lureEditBtn").addEventListener("click",()=>{lureEdit=!lureEdit;editing=null;refreshLure();});
-  buildSpecies();buildTypes();refreshLure();
-  sh.querySelector("#stRow").innerHTML=STRUCT.map(s=>`<button class="chip" type="button" aria-pressed="${draft.struct.has(s)}" data-s="${s}">${s}</button>`).join("");
-  sh.querySelectorAll("#stRow .chip").forEach(b=>b.addEventListener("click",()=>{const s=b.dataset.s;if(draft.struct.has(s))draft.struct.delete(s);else draft.struct.add(s);b.setAttribute("aria-pressed",draft.struct.has(s));}));
-  sh.querySelector("#btRow").innerHTML=BOTTOM.map(s=>`<button class="chip" type="button" aria-pressed="${draft.bottom===s}" data-b="${s}">${s}</button>`).join("");
-  sh.querySelectorAll("#btRow .chip").forEach(b=>b.addEventListener("click",()=>{draft.bottom=draft.bottom===b.dataset.b?null:b.dataset.b;sh.querySelectorAll("#btRow .chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.b===draft.bottom));}));
-  // rows open scrolled to what's already picked (your last lure, or the catch being edited)
-  sh.querySelectorAll(".scroller").forEach(row=>{const b=row.querySelector('[aria-pressed="true"]');if(b)row.scrollLeft=Math.max(0,b.offsetLeft-row.clientWidth/2+b.offsetWidth/2);});
-  if(!draft.species)setTimeout(()=>{const f=sh.querySelector("#spRow .card-chip");if(f)f.focus({preventScroll:true});},50);
+  const st=wiz.step,g=WSTEPS[st],editingOld=!!draft.editingId,body=sh.querySelector("#wBody");
+  sh.querySelector("#wProg").innerHTML=`<span class="wdots" aria-hidden="true">${WGROUPS.map((n,i)=>`<i class="${i+1<g?"done":i+1===g?"on":""}"></i>`).join("")}</span><span class="wstep">${g} of 5 · ${WGROUPS[g-1]}</span>`;
+  const sn=sh.querySelector("#wSaveNow");sn.hidden=!draft.species||st==="review";sn.textContent=editingOld?"Save":"Save now";
+  const k=draft.lure?catBy(draft.lure):null;
+  const T={
+    fish:["What did you catch?",`From the DNR survey of ${escapeHTML(cur.name)}`],
+    type:["What were they on?","Tap a lure type"],
+    version:["Which one?",escapeHTML(draft.lure||"")],
+    color:["What color?",escapeHTML(draft.variant||"")],
+    spot:["Where was it?",draft.band?`The map says <b>~${draft.band}</b> here`:"No map depth at this spot"],
+    size:["How big?","All optional"],
+    review:[editingOld?"Edit catch":"Check and save",[timeLabel(draft.createdAt),draft.gps?`From GPS ±${Math.round(draft.gps.acc*3.281)} ft`:""].filter(Boolean).join(" · ")]
+  }[st];
+  sh.querySelector("#wTitle").textContent=T[0];sh.querySelector("#wSub").innerHTML=T[1];
+  let h="";
+  if(st==="fish")h=`<div class="wgrid" id="spRow"></div>`;
+  else if(st==="type")h=(wiz.last&&catBy(wiz.last.lure)?`<button class="wlast" type="button" id="wLast">${lureSVG(wiz.last.lure,wiz.last.variant||"",wiz.last.color||firstColor(catBy(wiz.last.lure)))}<span><small>Same as last time</small><b>${escapeHTML(wiz.last.variant||wiz.last.lure)}</b>${escapeHTML(wiz.last.color||"")}</span><i>›</i></button>`:"")
+    +`<div class="wgrid" id="typeRow"></div>`+(draft.lure?`<button class="gslink wcenter" type="button" id="wNoLure">Don't record a lure</button>`:"");
+  else if(st==="version"||st==="color")h=`<div class="lure-preview" id="lurePrev"></div><div class="wrowhead"><span>${st==="version"?"Versions":"Colors"} you own</span><button class="linkbtn" type="button" id="lureEditBtn" aria-pressed="false">Edit list</button></div><div class="${st==="version"?"wlist":"wswatches"}" id="${st==="version"?"varRow":"colRow"}"></div><div class="lure-editor" id="lureEditor" hidden></div>`;
+  else if(st==="spot")h=`<div class="wsec"><div class="flabel">Depth<small>${draft.band?"Leave blank to use the map's depth":"Type it, or tap − and +"}</small></div><div class="stepper"><button class="tbtn minus" type="button" id="dMinus" aria-label="Shallower">−</button><label class="stepval" for="fDepth"><input id="fDepth" inputmode="decimal" autocomplete="off" placeholder="${draft.band?escapeHTML(draft.band.replace(" ft","")):"–"}" value="${escapeHTML(draft.depthTyped)}"><span>ft</span></label><button class="tbtn plus" type="button" id="dPlus" aria-label="Deeper">+</button></div></div>
+    <div class="wsec"><div class="flabel">Structure<small>Pick any that fit</small></div><div class="wwrap" id="stRow"></div></div>
+    <div class="wsec"><div class="flabel">Bottom</div><div class="wwrap" id="btRow"></div></div>`+(editingOld?"":`<button class="gslink wcenter" type="button" id="wMove">Move the pin</button>`);
+  else if(st==="size")h=`<div class="wsize"><label for="fLen">Length<span class="bigin"><input id="fLen" inputmode="decimal" autocomplete="off" placeholder="–" value="${escapeHTML(draft.len)}"><em>in</em></span></label><label for="fWt">Weight<span class="bigin"><input id="fWt" inputmode="decimal" autocomplete="off" placeholder="–" value="${escapeHTML(draft.wt)}"><em>lb</em></span></label></div>
+    <div class="notes"><label for="fNotes">Notes<textarea id="fNotes" placeholder="Marks on the flasher, jigging cadence, how it hit…">${escapeHTML(draft.notes)}</textarea></label></div>`;
+  else{
+    const depth=draft.depthTyped?`${draft.depthTyped} ft (you)`:(draft.band?`~${draft.band} (map)`:"Not recorded");
+    const size=[draft.len?draft.len+'"':"",draft.wt?draft.wt+" lb":""].filter(Boolean).join(" · ");
+    const rows=[["fish","Fish",draft.species?`${fishSVG(draft.species)}${escapeHTML(draft.species)}`:"Pick one"],
+      ["type","Lure",draft.lure?escapeHTML(`${draft.lure} › ${lureText(draft)}`):"Not recorded"],
+      ["spot","Depth",escapeHTML(depth)],
+      ["spot","Structure",escapeHTML([[...draft.struct].join(", "),draft.bottom].filter(Boolean).join(" · "))||"Not recorded"]];
+    if(draft.species!=="No bite")rows.push(["size","Size",size||"Not recorded"]);
+    rows.push(["size","Notes",draft.notes?escapeHTML(draft.notes):"None"]);
+    h=`<div class="wrevs">${rows.map(r=>`<button class="wrev${r[2]==="Not recorded"||r[2]==="None"?" empty":""}" type="button" data-go="${r[0]}"><span class="k">${r[1]}</span><span class="v">${r[2]}</span><i>›</i></button>`).join("")}</div>`+(editingOld?"":`<button class="gslink wcenter" type="button" id="wMove">Move the pin</button>`);
+  }
+  body.innerHTML=`<div class="wpane${wiz.dir<0?" back":""}">${h}</div>`;body.scrollTop=0;
+  // wire up this screen
+  if(st==="fish")buildSpecies();
+  if(st==="type"){
+    buildTypes();
+    const l=body.querySelector("#wLast");if(l)l.addEventListener("click",()=>{Object.assign(draft,stillInList(wiz.last));goStep(nextAfter("color"));});
+    const n=body.querySelector("#wNoLure");if(n)n.addEventListener("click",()=>{draft.lure=draft.variant=draft.color=null;goStep(nextAfter("type"));});
+  }
+  if(st==="version"||st==="color"){body.querySelector("#lureEditBtn").addEventListener("click",()=>{lureEdit=!lureEdit;editing=null;refreshLure();});refreshLure();}
+  if(st==="spot"){
+    const inp=body.querySelector("#fDepth");
+    inp.addEventListener("input",()=>{draft.depthTyped=inp.value.trim();updateFoot();});
+    const step=d=>{const base=firstNum(inp.value)??firstNum(draft.band)??10;const v=Math.max(0,Math.round(base)+(inp.value.trim()?d:0)); /* the first tap starts from the map depth */inp.value=v;draft.depthTyped=String(v);updateFoot();};
+    body.querySelector("#dMinus").addEventListener("click",()=>step(-1));
+    body.querySelector("#dPlus").addEventListener("click",()=>step(1));
+    body.querySelector("#stRow").innerHTML=STRUCT.map(s=>`<button class="chip" type="button" aria-pressed="${draft.struct.has(s)}" data-s="${s}">${s}</button>`).join("");
+    body.querySelectorAll("#stRow .chip").forEach(b=>b.addEventListener("click",()=>{const s=b.dataset.s;if(draft.struct.has(s))draft.struct.delete(s);else draft.struct.add(s);b.setAttribute("aria-pressed",draft.struct.has(s));updateFoot();}));
+    body.querySelector("#btRow").innerHTML=BOTTOM.map(s=>`<button class="chip" type="button" aria-pressed="${draft.bottom===s}" data-b="${s}">${s}</button>`).join("");
+    body.querySelectorAll("#btRow .chip").forEach(b=>b.addEventListener("click",()=>{draft.bottom=draft.bottom===b.dataset.b?null:b.dataset.b;body.querySelectorAll("#btRow .chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.b===draft.bottom));updateFoot();}));
+  }
+  if(st==="size"){
+    body.querySelector("#fLen").addEventListener("input",e=>{draft.len=e.target.value.trim();updateFoot();});
+    body.querySelector("#fWt").addEventListener("input",e=>{draft.wt=e.target.value.trim();updateFoot();});
+    body.querySelector("#fNotes").addEventListener("input",e=>{draft.notes=e.target.value.trim();updateFoot();});
+  }
+  if(st==="review")body.querySelectorAll(".wrev").forEach(b=>b.addEventListener("click",()=>goStep(b.dataset.go,true)));
+  const mv=body.querySelector("#wMove");if(mv)mv.addEventListener("click",()=>{closeSheet();enterAdjust(draft,"new",false);});
+  updateFoot();
+  if(st==="fish"&&!draft.species)setTimeout(()=>{const f=body.querySelector(".card-chip");if(f)f.focus({preventScroll:true});},50);
+}
+// footer: Back (or Cancel on the first screen), and Next, Skip or Save depending on what's picked
+function updateFoot(){
+  const sh=$("#screen .sheet.wiz");if(!sh||!wiz)return;
+  const st=wiz.step,back=sh.querySelector("#wBack"),next=sh.querySelector("#wNext");
+  back.textContent=wiz.hist.length?"Back":"Cancel";
+  if(st==="review"){next.hidden=false;next.classList.remove("skip");next.textContent=draft.editingId?"Save changes":"Save catch";return;}
+  next.hidden=st==="fish"&&!draft.species;
+  const picked={fish:!!draft.species,type:!!draft.lure,version:!!draft.variant,color:!!draft.color,spot:!!(draft.depthTyped||draft.struct.size||draft.bottom),size:!!(draft.len||draft.wt||draft.notes)}[st];
+  next.textContent=picked?"Next ›":"Skip ›";
+  next.classList.toggle("skip",!picked);
 }
 function buildSpecies(){
   // an edited catch keeps its species even if it isn't on this lake's DNR list
   const list=speciesFor(cur); if(draft.species&&!list.includes(draft.species))list.unshift(draft.species);
-  const row=$("#spRow");row.innerHTML=list.map(s=>`<button class="card-chip" type="button" aria-pressed="${draft.species===s}" data-sp="${s}">${fishSVG(s)}<span>${s}</span></button>`).join("");
-  row.querySelectorAll(".card-chip").forEach(b=>b.addEventListener("click",()=>{draft.species=b.dataset.sp;row.querySelectorAll(".card-chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.sp===draft.species));$("#fErr").hidden=true;}));
+  const row=$("#spRow");if(!row)return;
+  row.innerHTML=list.map(s=>`<button class="card-chip" type="button" aria-pressed="${draft.species===s}" data-sp="${s}">${fishSVG(s)}<span>${s}</span></button>`).join("");
+  row.querySelectorAll(".card-chip").forEach(b=>b.addEventListener("click",()=>{draft.species=b.dataset.sp;row.querySelectorAll(".card-chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.sp===draft.species));updateFoot();autoNext();}));
 }
 // last lure only carries over if it's still in your list (you might have renamed or deleted it since)
 function stillInList(l){
@@ -492,36 +581,34 @@ function stillInList(l){
 }
 let lureEdit=false, editing=null; // editing = {level:"sub"|"color", name}
 function buildTypes(){
-  const row=$("#typeRow");
+  const row=$("#typeRow");if(!row)return;
   // icon color: the first color in that type that isn't white or clear, so it shows up on the light chip
   const iconColor=k=>{for(const s of k.subs)for(const n of s.colors){const a=lureColor(n).a;if(a!==HUE.white&&a!==HUE.clear)return[s.name,n];}return[k.subs[0]?k.subs[0].name:"",firstColor(k)];};
   row.innerHTML=CATS.map(k=>`<button class="card-chip" type="button" aria-pressed="${draft.lure===k.name}" data-t="${escapeHTML(k.name)}">${lureSVG(k.name,...iconColor(k))}<span>${escapeHTML(k.name)}</span></button>`).join("");
-  row.querySelectorAll(".card-chip").forEach(b=>b.addEventListener("click",()=>{if(draft.lure!==b.dataset.t){draft.lure=b.dataset.t;draft.variant=null;draft.color=null;}editing=null;row.querySelectorAll(".card-chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.t===draft.lure));refreshLure();}));
+  row.querySelectorAll(".card-chip").forEach(b=>b.addEventListener("click",()=>{if(draft.lure!==b.dataset.t){draft.lure=b.dataset.t;draft.variant=null;draft.color=null;}row.querySelectorAll(".card-chip").forEach(o=>o.setAttribute("aria-pressed",o.dataset.t===draft.lure));updateFoot();autoNext();}));
 }
-function refreshLure(){buildVariants();buildColors();buildEditor();buildPreview();}
+function refreshLure(){buildVariants();buildColors();buildEditor();buildPreview();updateFoot();}
 function buildVariants(){
-  const row=$("#varRow");
-  if(!draft.lure){row.innerHTML=`<span class="empty-row">Pick a lure type to see its versions</span>`;return;}
-  const k=catBy(draft.lure);
-  row.innerHTML=k.subs.map(s=>`<button class="chip${lureEdit?" editing":""}" type="button" aria-pressed="${draft.variant===s.name}" data-v="${escapeHTML(s.name)}">${escapeHTML(s.name)}</button>`).join("")
+  const row=$("#varRow");if(!row)return;
+  const k=catBy(draft.lure);if(!k){row.innerHTML="";return;}
+  row.innerHTML=k.subs.map(s=>`<button class="chip${lureEdit?" editing":""}" type="button" aria-pressed="${draft.variant===s.name}" data-v="${escapeHTML(s.name)}">${escapeHTML(s.name)}${s.colors.length&&!lureEdit?`<small>${s.colors.length} color${s.colors.length>1?"s":""}</small>`:""}</button>`).join("")
     +(lureEdit?`<button class="chip add" type="button" data-add="sub">+ Add version</button>`:(k.subs.length?"":`<span class="empty-row">Nothing in ${escapeHTML(k.name)} yet. Tap Edit list to add one.</span>`));
   row.querySelectorAll("button[data-v]").forEach(b=>b.addEventListener("click",()=>{
     if(lureEdit){editing={level:"sub",name:b.dataset.v};buildEditor();return;}
     if(draft.variant!==b.dataset.v){draft.variant=b.dataset.v;draft.color=null;}
-    row.querySelectorAll("button[data-v]").forEach(o=>o.setAttribute("aria-pressed",o.dataset.v===draft.variant));buildColors();buildPreview();
+    row.querySelectorAll("button[data-v]").forEach(o=>o.setAttribute("aria-pressed",o.dataset.v===draft.variant));buildPreview();updateFoot();autoNext();
   }));
   const add=row.querySelector("[data-add]");if(add)add.addEventListener("click",()=>{editing={level:"sub",name:"",add:true};buildEditor();});
 }
 function buildColors(){
-  const row=$("#colRow"),lab=$("#colLabel");
+  const row=$("#colRow");if(!row)return;
   const s=draft.lure&&draft.variant?subBy(draft.lure,draft.variant):null;
-  if(!s||(!s.colors.length&&!lureEdit)){row.innerHTML="";lab.textContent="";lab.hidden=true;return;}
-  lab.hidden=false;lab.textContent="Color";
+  if(!s){row.innerHTML="";return;}
   row.innerHTML=s.colors.map(n=>`<button class="swatch${lureEdit?" editing":""}" type="button" aria-pressed="${draft.color===n}" data-c="${escapeHTML(n)}">${REVIEW.has(s.name+"|"+n)?`<em class="rv" title="Unsure from your photo">?</em>`:""}<i style="${swatchStyle(lureColor(n))}"></i>${escapeHTML(n)}</button>`).join("")
-    +(lureEdit?`<button class="swatch add" type="button" data-add="color"><i></i>+ Add color</button>`:"");
+    +(lureEdit?`<button class="swatch add" type="button" data-add="color"><i></i>+ Add color</button>`:(s.colors.length?"":`<span class="empty-row">No colors for this one. Tap Edit list to add one.</span>`));
   row.querySelectorAll("button[data-c]").forEach(b=>b.addEventListener("click",()=>{
     if(lureEdit){editing={level:"color",name:b.dataset.c};buildEditor();return;}
-    draft.color=b.dataset.c;row.querySelectorAll("button[data-c]").forEach(o=>o.setAttribute("aria-pressed",o.dataset.c===draft.color));buildPreview();
+    draft.color=b.dataset.c;row.querySelectorAll("button[data-c]").forEach(o=>o.setAttribute("aria-pressed",o.dataset.c===draft.color));buildPreview();updateFoot();autoNext();
   }));
   const add=row.querySelector("[data-add]");if(add)add.addEventListener("click",()=>{editing={level:"color",name:"",add:true};buildEditor();});
 }
@@ -529,7 +616,7 @@ function buildColors(){
    A rename also relabels catches already logged with it (the usual reason to rename is fixing a
    misidentified color). A delete only takes it out of the picker; past catches keep their name. */
 function buildEditor(){
-  const box=$("#lureEditor"),btn=$("#lureEditBtn");
+  const box=$("#lureEditor"),btn=$("#lureEditBtn");if(!box||!btn)return;
   btn.textContent=lureEdit?"Done":"Edit list";btn.setAttribute("aria-pressed",lureEdit);
   if(!lureEdit){box.hidden=true;box.innerHTML="";return;}
   box.hidden=false;
@@ -580,22 +667,21 @@ function buildEditor(){
 }
 function lureText(c){if(!c.lure)return"";return [c.variant||c.lure,c.color].filter(Boolean).join(" · ");}
 function buildPreview(){
-  const p=$("#lurePrev"),step=$("#lureStep");
-  if(!draft.lure){p.innerHTML=`<div class="t"><b>No lure yet</b>Scroll the bar below and pick a type.</div>`;step.textContent="Step 1 of 3: type";return;}
-  const k=catBy(draft.lure), s=draft.variant?subBy(draft.lure,draft.variant):null;
-  const hasColor=s?s.colors.length>0:k.subs.some(x=>x.colors.length), total=hasColor?3:2;
+  const p=$("#lurePrev");if(!p)return;
+  const k=catBy(draft.lure);if(!k){p.innerHTML="";return;}
+  const s=draft.variant?subBy(draft.lure,draft.variant):null;
   const art=lureSVG(draft.lure,draft.variant||(k.subs[0]?k.subs[0].name:""),draft.color||(s&&s.colors[0])||firstColor(k));
-  p.innerHTML=`${art}<div class="t"><b>${escapeHTML(draft.variant||draft.lure)}</b>${draft.color?escapeHTML(draft.color):(draft.variant?(hasColor?"Pick a color":"No color to pick for this one"):"Pick a version")}</div>`;
-  step.textContent=!draft.variant?`Step 2 of ${total}: version`:(hasColor&&!draft.color?"Step 3 of 3: color":"✓ Picked");
+  p.innerHTML=`${art}<div class="t"><b>${escapeHTML(draft.variant||draft.lure)}</b>${draft.color?escapeHTML(draft.color):(draft.variant?(s&&s.colors.length?"Pick a color":"No color to pick for this one"):"Pick a version")}</div>`;
 }
 function closeSheet(){document.querySelectorAll("#screen .sheet, #screen .scrim").forEach(e=>e.remove());}
-function cancelSheet(){draft=null;closeSheet();renderPins();}
+function cancelSheet(){draft=null;wiz=null;closeSheet();renderPins();}
 function saveSheet(){
-  const err=msg=>{const e=$("#fErr");e.textContent=msg;e.hidden=false;e.scrollIntoView({block:"nearest"});};
-  if(!draft.species){err("Pick a fish, or \"No bite\", to save.");$("#spRow").scrollIntoView({block:"nearest"});return;}
-  if(draft.wt&&!(+draft.wt>0)){err("Weight should be a number of pounds, like 3.4.");return;}
-  if(draft.len&&!(+draft.len>0)){err("Length should be a number of inches, like 19.5.");return;}
-  if(draft.depthTyped&&!(+draft.depthTyped>=0)){err("Depth should be a number of feet, like 18.");return;}
+  // a problem sends you to the screen that has it
+  const err=(msg,st)=>{toast(msg);if(wiz&&wiz.step!==st)goStep(st,wiz.step==="review");};
+  if(!draft.species){err("Pick a fish, or \"No bite\", to save.","fish");return;}
+  if(draft.wt&&!(+draft.wt>0)){err("Weight should be a number of pounds, like 3.4.","size");return;}
+  if(draft.len&&!(+draft.len>0)){err("Length should be a number of inches, like 19.5.","size");return;}
+  if(draft.depthTyped&&!(+draft.depthTyped>=0)){err("Depth should be a number of feet, like 18.","spot");return;}
   const now=new Date().toISOString(), old=draft.editingId?catches.find(k=>k.id===draft.editingId):null;
   const c={id:old?old.id:newId(),lakeId:old?old.lakeId:cur.id,lakeName:old?old.lakeName:lakeTitle(cur),x:draft.x,y:draft.y,band:band(depthAt(draft.x,draft.y)),
     species:draft.species,len:draft.len,wt:draft.wt,lure:draft.lure,variant:draft.variant,color:draft.color,struct:[...draft.struct],bottom:draft.bottom,
@@ -604,7 +690,7 @@ function saveSheet(){
     if(!ok)return; // storageError already told you; the form stays open so nothing is lost
     if(old)catches[catches.indexOf(old)]=c; else catches.push(c);
     if(c.lure){lastLure={lure:c.lure,variant:c.variant,color:c.color};kvSet("lastLure",lastLure);}
-    draft=null;closeSheet();renderPins();setSync();renderLog();
+    draft=null;wiz=null;closeSheet();renderPins();setSync();renderLog();
     toast(old?"Changes saved":(c.species==="No bite"?"Dead hole logged · saved on phone":"Logged · saved on phone"));
   });
 }
