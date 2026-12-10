@@ -21,8 +21,12 @@ h3{font-family:var(--font-display);line-height:1.15;margin:0;font-weight:600}
 p{margin:0}
 :focus-visible{outline:3px solid var(--mustard);outline-offset:2px;border-radius:6px}
 button{-webkit-user-select:none;user-select:none}
-/* ===== full-screen app (was the demo's phone frame) ===== */
-.screen{position:fixed;inset:0;height:100dvh;overflow:hidden;background:#FFFFFF;color:#1E2A3A;display:grid;grid-template-rows:auto 1fr auto;font-family:var(--font-body);max-width:760px;margin:0 auto}
+/* ===== full-screen app (was the demo's phone frame) =====
+   Sized by inset:0 alone. The status bar is solid ("black" in index.html), so the page starts below the clock and
+   reaches the true bottom of the screen. With the see-through status bar iOS cut the page off 62 pt short, which
+   left the tab bar floating high (found in Buck Book, 2026-12-09). Installed copies keep the status bar setting
+   they were added with, so the fix only shows after Bite Book is deleted and added to the Home Screen again. */
+.screen{position:fixed;inset:0;overflow:hidden;background:#FFFFFF;color:#1E2A3A;display:grid;grid-template-rows:auto 1fr auto;font-family:var(--font-body);max-width:760px;margin:0 auto}
 .appbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 10px) max(14px,env(safe-area-inset-right,0px)) 10px max(14px,env(safe-area-inset-left,0px));background:#1FA39A;color:#fff}
 .lakepick{display:flex;flex-direction:column;line-height:1.1;background:none;border:0;color:inherit;text-align:left;padding:0;font:inherit;cursor:pointer;min-height:44px;justify-content:center}
 .lakepick b{font-family:var(--font-display);font-size:1.3rem;font-weight:600}
@@ -471,7 +475,7 @@ html[data-theme="natural"] .wrev.empty .v{color:#A49C8C}
 .wrevhero svg{width:100%;max-width:300px;height:auto;aspect-ratio:2/1;display:block}
 html[data-theme="natural"] .wrevhero{border:0;background:radial-gradient(ellipse at 50% 40%,#EEF2E6 0%,#FFFFFF 70%);box-shadow:var(--sh1)}
 html[data-theme="natural"] .sheet .stepval input,html[data-theme="natural"] .sheet .bigin input{border:0;background:none;box-shadow:none;padding:0;min-height:0}
-/* ---------- personal bests (2026-12-10): rows like the counter's, a size on the right ---------- */
+/* ---------- personal bests (2026-12-09): rows like the counter's, a size on the right ---------- */
 .best-row{width:100%;text-align:left;font:inherit;color:#1E2A3A;cursor:pointer;background:#fff;border:2px solid #E4F2F1;border-radius:18px;padding:8px 12px 8px 10px;display:grid;grid-template-columns:76px 1fr auto;align-items:center;gap:4px 10px;margin-bottom:8px}
 .best-row svg.fish{width:76px;height:38px}
 .best-row .nm{font:600 1.05rem var(--font-display);line-height:1.15;min-width:0}
