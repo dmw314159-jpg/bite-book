@@ -801,48 +801,168 @@ function bestFor(sp){
   if(l)return{sp,len:l.len,wt:l.wt,when:dayLabel(localDate(new Date(l.createdAt))),where:l.lakeName||lakeNameOf(l.lakeId),manual:false,logged:l};
   return{sp,none:true,count:catches.filter(c=>c.species===sp).length};
 }
+/* The Bests tab is a trophy wall (2026-12-10, after Buck Book's Trophy room): one frame per fish, holding its picture,
+   with a brass plaque engraved with the fish, its length and weight, and the day it was caught. Tap a framed picture
+   to see it full screen; tap an empty frame (or Edit) for the sheet where the size, date and picture are set.
+   Pictures: one per fish, in kv under "bestPic:<species>" as { sp, fish, id, blob, taken, added }, shrunk to 1600 px
+   (about 0.3 MB). "fish" says which catch the picture belongs to: "typed" (Devin's typed entry) or "pin:<id>" (a logged
+   pin). A picture only shows while that catch is the best, so a bigger fish logged later gets an empty frame instead of
+   the old fish's picture. Pictures stay on this phone: they aren't in the CSV backup or the Google Sheet (the
+   originals are still in the phone's Photos). */
+const BESTPIC="bestPic:";
+let bestPics={};   // species -> picture
+try{for(const p of (await req("kv","readonly",s=>s.getAll(IDBKeyRange.bound(BESTPIC,BESTPIC+"￿"))))||[])if(p&&p.sp&&p.blob)bestPics[p.sp]=p;}catch(e){console.warn("couldn't read the best pictures",e);}
+const picUrls=new Map();   // picture id -> a blob: address for <img>, made once
+const picSrc=p=>{if(!picUrls.has(p.id))picUrls.set(p.id,URL.createObjectURL(p.blob));return picUrls.get(p.id);};
+const dropPic=p=>{if(p&&picUrls.has(p.id)){URL.revokeObjectURL(picUrls.get(p.id));picUrls.delete(p.id);}};
+const fishKey=r=>r.manual?"typed":r.logged?"pin:"+r.logged.id:"";
+const picFor=r=>{const p=bestPics[r.sp];return p&&!r.none&&p.fish===fishKey(r)?p:null;};
+async function savePic(sp,p){
+  try{if(p){await req("kv","readwrite",s=>s.put(p,BESTPIC+sp));bestPics[sp]=p;}else{await req("kv","readwrite",s=>s.delete(BESTPIC+sp));delete bestPics[sp];}return true;}
+  catch(e){storageError(e);return false;}
+}
+// shrink a picked picture to 1600 px on its long side (a phone photo is 3-5 MB; this is about 0.3 MB)
+async function shrinkPic(file){
+  const u=URL.createObjectURL(file);
+  try{
+    const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=u;});
+    const k=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement("canvas");
+    c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
+    c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+    return await new Promise(r=>c.toBlob(r,"image/jpeg",.82));
+  }finally{URL.revokeObjectURL(u);}
+}
+// when the picture was taken: the camera's own date stamp (EXIF DateTimeOriginal) if it has one, else null
+async function exifDate(file){
+  try{
+    const b=new DataView(await file.slice(0,196608).arrayBuffer());
+    if(b.getUint16(0)!==0xFFD8)return null;
+    let o=2;
+    while(o<b.byteLength-10){
+      const m=b.getUint16(o),len=b.getUint16(o+2);
+      if(m===0xFFE1&&b.getUint32(o+4)===0x45786966){
+        const t=o+10,le=b.getUint16(t)===0x4949,g16=p=>b.getUint16(t+p,le),g32=p=>b.getUint32(t+p,le);
+        const tag=(ifd,id)=>{const n=g16(ifd);for(let i=0;i<n;i++){const e=ifd+2+i*12;if(g16(e)===id)return e;}return -1;};
+        const txt=e=>{const c=g32(e+4),off=g32(e+8);let s="";for(let i=0;i<c-1;i++)s+=String.fromCharCode(b.getUint8(t+off+i));return s;};
+        const ifd0=g32(4);let dt=null;const ex=tag(ifd0,0x8769);
+        if(ex>=0){const d=tag(g32(ex+8),0x9003);if(d>=0)dt=txt(d);}
+        if(!dt){const d=tag(ifd0,0x0132);if(d>=0)dt=txt(d);}
+        const x=dt&&dt.match(/(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d)/);
+        const ms=x?new Date(+x[1],x[2]-1,+x[3],+x[4],+x[5]).getTime():NaN;
+        return ms>0&&ms<Date.now()+864e5?ms:null;
+      }
+      if((m&0xFF00)!==0xFF00)break;
+      o+=2+len;
+    }
+  }catch(_){}
+  return null;
+}
+let bestPickCb=null;   // what to do with the next picture picked from the phone
+$("#bestPick").addEventListener("change",async e=>{
+  const f=(e.target.files||[])[0];e.target.value="";if(!f||!bestPickCb)return;
+  toast("Reading the picture…");
+  try{const taken=await exifDate(f),blob=await shrinkPic(f);if(!blob)throw new Error("no picture");bestPickCb({id:newId(),blob,taken:taken||f.lastModified||Date.now(),hasDate:!!taken,added:Date.now()});}
+  catch(err){console.warn(err);toast("That didn't look like a picture");}
+});
+const ICON_CAM='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="6.5" width="18" height="13" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M8.5 6.5 10 4h4l1.5 2.5"/></svg>';
+const ICON_ADD='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+const plaqueSize=r=>[pos(r.len)?`${r.len} in`:"",pos(r.wt)?`${r.wt} lb`:""].filter(Boolean).join(" · ");
+// the engraved brass plaque: the fish in script, then its size and the day it was caught
+const plaque=(sp,size,when)=>`<span class="plaque"><span class="pl-name${sp.length>20?" long":sp.length>13?" mid":""}">${escapeHTML(sp)}</span>${size?`<span class="pl-size">${escapeHTML(size)}</span>`:""}${when?`<span class="pl-date">${escapeHTML(when)}</span>`:""}</span>`;
 function renderBests(){
   const v=$("#viewBest"),rows=bestSpecies().map(bestFor),n=rows.filter(r=>!r.none).length;
-  v.innerHTML=`<div class="tally-total"><small>Personal bests</small><span>All lakes, all winters</span><b>${n}</b><em>Your biggest of each fish. Tap one to type in a different length or weight.</em></div>`+
-   rows.map(r=>{const [L,W]=r.none?["",""]:sizeBits(r);
-     return `<button class="best-row" type="button" data-sp="${escapeHTML(r.sp)}">${fishSVG(r.sp).replace("<svg",'<svg class="fish"')}<span class="nm">${escapeHTML(r.sp)}<small>${r.none?`${r.count} logged, no size yet. Tap to add one.`:escapeHTML([r.where,r.when].filter(Boolean).join(" · "))}</small>${r.manual?'<small class="tag">Your entry</small>':""}</span><span class="bsz">${r.none?"<b>–</b>":`<b>${escapeHTML(L||W)}</b>${L&&W?`<em>${escapeHTML(W)}</em>`:""}`}</span>${r.beaten?`<span class="beat">A logged catch is bigger: ${escapeHTML(sizeBits(r.logged).filter(Boolean).join(" · "))}. Tap to switch.</span>`:""}</button>`;}).join("")+
-   (rows.length?"":`<p class="tally-note">No sizes yet. Add a length or weight when you log a catch, and your biggest of each fish shows up here.</p>`)+
-   `<button class="btn btn-ghost best-add" type="button" id="bAdd">Add a best for another fish</button>`;
-  v.querySelectorAll(".best-row").forEach(b=>b.addEventListener("click",()=>openBest(b.dataset.sp)));
+  v.innerHTML=`<div class="trtop"><b>Personal bests</b><small>${n?`${n} ${n===1?"fish":"fish"} · `:""}all lakes, all winters</small></div>
+    <button class="tr-add" type="button" id="bAdd">${ICON_ADD}Add a best</button>`+
+   (rows.length?rows.map(r=>{const p=picFor(r),size=plaqueSize(r);
+     return `<figure class="trwall"><button class="tframe${p?"":" nopic"}" type="button" data-sp="${escapeHTML(r.sp)}" aria-label="${escapeHTML(r.sp)}${size?", "+escapeHTML(size):""}. ${p?"Open the picture.":r.none?"Add its size.":"Add a picture."}"><span class="tmat">${p?`<img src="${picSrc(p)}" alt="">`:`${fishSVG(r.sp)}<span class="addpic">${r.none?"Tap to add its size":`${ICON_CAM}Tap to add a picture`}</span>`}</span><span class="trail">${plaque(r.sp,r.none?`${r.count} logged, no size yet`:size,r.none?"":r.when)}</span></button>`+
+       `${r.none||!(r.where||r.manual)?"":`<figcaption>${escapeHTML([r.where,r.manual?"your entry":""].filter(Boolean).join(" · "))}</figcaption>`}`+
+       `${r.beaten?`<button class="beat" type="button" data-sp="${escapeHTML(r.sp)}">A logged catch is bigger: ${escapeHTML(sizeBits(r.logged).filter(Boolean).join(" · "))}. Tap to switch.</button>`:""}</figure>`;}).join("")
+   :`<figure class="trwall"><div class="tframe nopic empty" aria-hidden="true"><span class="tmat">${fishSVG("Walleye")}</span><span class="trail">${plaque("Your first one","","")}</span></div><figcaption>Log a catch with a length or weight, or tap Add a best. Each fish gets a frame for its picture and a brass plaque with its size and date.</figcaption></figure>`);
+  v.querySelectorAll(".tframe[data-sp]").forEach(b=>b.addEventListener("click",()=>{const r=bestFor(b.dataset.sp),p=picFor(r);p?bestViewer(r,p):openBest(r.sp);}));
+  v.querySelectorAll(".beat[data-sp]").forEach(b=>b.addEventListener("click",()=>openBest(b.dataset.sp)));
   v.querySelector("#bAdd").addEventListener("click",()=>openBest(null));
 }
-function closeBest(){document.querySelectorAll("#screen .bestsheet, #screen .bestscrim").forEach(e=>e.remove());}
+// full-screen picture with its plaque underneath
+function bestViewer(r,p){
+  closeBest();
+  const v=document.createElement("div");v.className="viewer bestviewer";v.setAttribute("role","dialog");v.setAttribute("aria-label",r.sp);
+  v.innerHTML=`<div class="vtop"><button type="button" data-v="edit">Edit</button><button type="button" data-v="x" aria-label="Close">✕</button></div><img src="${picSrc(p)}" alt=""><div class="vbot">${plaque(r.sp,plaqueSize(r),r.when)}</div>`;
+  v.addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(!b)return;v.remove();if(b.dataset.v==="edit")openBest(r.sp);});
+  $("#screen").appendChild(v);
+}
+let bestPending=null;   // a picture picked in the open sheet but not saved yet
+function closeBest(){
+  document.querySelectorAll("#screen .bestsheet, #screen .bestscrim, #screen .bestviewer").forEach(e=>e.remove());
+  if(bestPending){dropPic(bestPending);bestPending=null;}bestPickCb=null;
+}
 function openBest(sp){
   closeBest();
-  const scr=$("#screen"),m=sp&&bests[sp],l=sp&&loggedBest(sp);
+  const scr=$("#screen"),m=sp&&bests[sp],l=sp&&loggedBest(sp),shown=sp?picFor(bestFor(sp)):null;
   const pre=m||(l?{len:l.len,wt:l.wt,date:localDate(new Date(l.createdAt)),lake:l.lakeName||lakeNameOf(l.lakeId),notes:""}:{len:"",wt:"",date:localDate(new Date()),lake:cur?lakeTitle(cur):"",notes:""});
   const others=ORDER.filter(s=>!bestSpecies().includes(s));
   const scrim=document.createElement("div");scrim.className="scrim bestscrim";scrim.addEventListener("click",closeBest);
   const sh=document.createElement("div");sh.className="sheet bestsheet";sh.setAttribute("role","dialog");sh.setAttribute("aria-label","Personal best");
   const lt=l?sizeBits(l).filter(Boolean).join(" · "):"";
-  sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><h3>${sp?escapeHTML(sp):"Add a best"}</h3><div class="sub"><span>${sp?(m?"Your entry":l?"Biggest logged catch":"No size logged yet"):"Pick the fish, then its size"}</span></div></div>
+  sh.innerHTML=`<div class="sheet-head"><div class="grab"></div><h3>${sp?escapeHTML(sp):"Add a best"}</h3><div class="sub"><span>${sp?(m?"Your entry":l?"Biggest logged catch":"No size logged yet"):"Pick the fish, then its picture and size"}</span></div></div>
   <div class="sheet-body">
-    ${sp?(FISHPIC[sp]?`<div class="wrevhero" aria-hidden="true">${fishSVG(sp)}</div>`:""):`<div class="wwrap" role="group" aria-label="Fish">${others.map(s=>`<button class="chip" type="button" data-pick="${escapeHTML(s)}" aria-pressed="false">${escapeHTML(s)}</button>`).join("")}</div>`}
+    ${sp?"":`<div class="wwrap" role="group" aria-label="Fish">${others.map(s=>`<button class="chip" type="button" data-pick="${escapeHTML(s)}" aria-pressed="false">${escapeHTML(s)}</button>`).join("")}</div>`}
+    <div class="bestpic" id="bPic"></div>
     <div class="wsize"><label for="bLen">Length<span class="bigin"><input id="bLen" inputmode="decimal" autocomplete="off" placeholder="–" value="${escapeHTML(pre.len)}"><em>in</em></span></label><label for="bWt">Weight<span class="bigin"><input id="bWt" inputmode="decimal" autocomplete="off" placeholder="–" value="${escapeHTML(pre.wt)}"><em>lb</em></span></label></div>
     <div class="notes bestmeta"><label for="bDate">Date caught<input id="bDate" type="date" value="${escapeHTML(pre.date)}"></label><label for="bLake">Where<input id="bLake" autocomplete="off" value="${escapeHTML(pre.lake)}" placeholder="Lake"></label><label for="bNotes">Notes<input id="bNotes" autocomplete="off" value="${escapeHTML(pre.notes)}" placeholder="Optional"></label></div>
-    <p class="bestinfo">${m?(l?`Your biggest logged ${escapeHTML(sp)} is ${escapeHTML(lt)}. Your entry shows instead until you remove it.`:`No ${escapeHTML(sp)} with a size is logged yet, so your entry is the best.`):(l?`From your pin on ${escapeHTML(pre.lake)}. Saving here keeps your numbers as this fish's best. The pin itself doesn't change.`:`Kept on this phone. If you later log a bigger one, this row will offer to switch.`)}</p>
+    <p class="bestinfo">${m?(l?`Your biggest logged ${escapeHTML(sp)} is ${escapeHTML(lt)}. Your entry shows instead until you remove it.`:`No ${escapeHTML(sp)} with a size is logged yet, so your entry is the best.`):(l?`From your pin on ${escapeHTML(pre.lake)}. Changing the size, date or place keeps your numbers as this fish's best. The pin itself doesn't change.`:`Kept on this phone. If you later log a bigger one, its frame will offer to switch.`)} The picture stays on this phone only (the original is still in your Photos).</p>
     ${m?`<button class="btn btn-ghost best-clear" type="button" id="bClear">${l?`Use my logged catch instead (${escapeHTML(lt)})`:"Remove my entry"}</button>`:""}
   </div>
   <div class="sheet-foot"><button class="btn btn-ghost" type="button" id="bCancel">Cancel</button><button class="btn btn-save final" type="button" id="bSave">Save best</button></div>`;
   scr.appendChild(scrim);scr.appendChild(sh);
-  let pick=sp;
+  let pick=sp,newPic;   // newPic: undefined = picture unchanged, null = removed, else a newly picked picture
+  const drawPic=()=>{
+    const ph=newPic===undefined?shown:newPic,el=sh.querySelector("#bPic");
+    el.innerHTML=ph?`<div class="trthumb"><img src="${picSrc(ph)}" alt=""></div><div class="picbtns"><button class="linkbtn" type="button" data-pa="pick">Change the picture</button><button class="linkbtn" type="button" data-pa="rm">Remove it</button></div>`
+      :`${sp&&FISHPIC[sp]?`<div class="wrevhero" aria-hidden="true">${fishSVG(sp)}</div>`:""}<button class="btn btn-ghost addpicbtn" type="button" data-pa="pick">${ICON_CAM}Add a picture</button>`;
+  };
+  drawPic();
+  sh.querySelector("#bPic").addEventListener("click",e=>{
+    const a=e.target.closest("[data-pa]");if(!a)return;
+    if(a.dataset.pa==="rm"){if(bestPending){dropPic(bestPending);bestPending=null;}newPic=null;drawPic();return;}
+    bestPickCb=p=>{
+      if(!sh.isConnected){dropPic(p);return;}
+      if(bestPending)dropPic(bestPending);
+      bestPending=newPic=p;drawPic();
+      // a new best with no catch behind it: take its date from the picture
+      if(!m&&!l&&p.hasDate)sh.querySelector("#bDate").value=localDate(new Date(p.taken));
+    };
+    $("#bestPick").value="";$("#bestPick").click();
+  });
   sh.querySelectorAll("[data-pick]").forEach(b=>b.addEventListener("click",()=>{pick=b.dataset.pick;sh.querySelectorAll("[data-pick]").forEach(o=>o.setAttribute("aria-pressed",o===b));}));
   sh.querySelector("#bCancel").addEventListener("click",closeBest);
   const clr=sh.querySelector("#bClear");
-  if(clr)clr.addEventListener("click",()=>{delete bests[sp];kvSet("bests",bests);closeBest();renderBests();toast(l?"Back to your logged catch":"Entry removed");});
-  sh.querySelector("#bSave").addEventListener("click",()=>{
+  if(clr)clr.addEventListener("click",async()=>{
+    delete bests[sp];kvSet("bests",bests);
+    // the typed fish's picture moves to the logged catch (it's often the same fish, typed to correct a number);
+    // with no logged catch left, the fish leaves the wall and its picture goes too
+    const p=bestPics[sp];
+    if(p&&p.fish==="typed"){if(l){p.fish="pin:"+l.id;await savePic(sp,p);}else{await savePic(sp,null);dropPic(p);}}
+    closeBest();renderBests();toast(l?"Back to your logged catch":"Entry removed");
+  });
+  sh.querySelector("#bSave").addEventListener("click",async()=>{
     const g=id=>sh.querySelector(id).value.trim(),len=g("#bLen"),wt=g("#bWt");
     if(!pick){toast("Pick a fish first");return;}
     if(!len&&!wt){toast("Add a length or a weight");return;}
     if(len&&!(+len>0)){toast("Length should be a number of inches, like 19.5.");return;}
     if(wt&&!(+wt>0)){toast("Weight should be a number of pounds, like 3.4.");return;}
-    bests[pick]={len,wt,date:g("#bDate"),lake:g("#bLake"),notes:g("#bNotes"),at:new Date().toISOString()};
-    kvSet("bests",bests);askPersist();closeBest();renderBests();toast("Best saved on phone");
+    const vals={len,wt,date:g("#bDate"),lake:g("#bLake"),notes:g("#bNotes")};
+    // only the picture changed on a logged catch: keep it a logged best, don't turn it into a typed entry
+    const same=!!(sp&&!m&&l)&&["len","wt","date","lake","notes"].every(k=>String(vals[k])===String(pre[k]??""));
+    if(!same){bests[pick]={...vals,at:new Date().toISOString()};kvSet("bests",bests);}
+    const key=same?"pin:"+l.id:"typed",old=bestPics[pick];
+    if(newPic){
+      const p={sp:pick,fish:key,id:newPic.id,blob:newPic.blob,taken:newPic.taken,added:newPic.added};
+      if(!(await savePic(pick,p)))return;
+      bestPending=null;if(old)dropPic(old);
+    }else if(newPic===null){if(old&&(await savePic(pick,null)))dropPic(old);}
+    else if(old&&old===shown&&old.fish!==key){old.fish=key;await savePic(pick,old);}   // the picture follows its fish into a typed entry
+    askPersist();closeBest();renderBests();
+    toast(same?(newPic===undefined?"Nothing changed":newPic?"Picture saved on phone":"Picture removed"):"Best saved on phone");
   });
 }
 function showTab(t){

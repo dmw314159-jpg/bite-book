@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-version="2026.12.10-1436">
+<html lang="en" data-version="2026.12.10-1506">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -20,7 +20,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&family=Instrument+Serif:ital@0;1&family=Manrope:wght@500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&family=Instrument+Serif:ital@0;1&family=Pinyon+Script&family=Manrope:wght@500;600;700;800&display=swap">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -49,7 +49,8 @@
   </div>
   <div class="view view-log" id="viewLog" hidden></div>
   <div class="view view-count" id="viewCount" hidden></div>
-  <div class="view view-count view-best" id="viewBest" hidden></div>
+  <div class="view view-best" id="viewBest" hidden></div>
+  <input type="file" id="bestPick" accept="image/*" hidden>
   <nav class="tabs" role="tablist">
     <button class="tab" role="tab" aria-selected="true" id="tabMap" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 4v14M15 6v14" stroke="currentColor" stroke-width="2"/></svg>Map</button>
     <button class="tab" role="tab" aria-selected="false" id="tabLog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>Log</button>
