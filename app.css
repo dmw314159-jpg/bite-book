@@ -544,3 +544,7 @@ html[data-theme="natural"] .bestinfo{color:#5C6459}
 .picbtns{display:flex;justify-content:center;gap:8px}
 .addpicbtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%}
 .addpicbtn svg{width:20px;height:20px}
+/* wall fish (2026-12-10): the plaque's last line carries the lake and date, so it's tighter; the best's label under its frame */
+.pl-date{letter-spacing:.05em;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.trwall figcaption.pb{margin-top:10px;padding:3px 12px;border-radius:999px;font:800 .72rem var(--font-body);letter-spacing:.1em;text-transform:uppercase;color:#3A2A10;text-shadow:0 1px 0 rgba(255,244,214,.55);
+  background:linear-gradient(115deg,#A57E36,#E8CC80 22%,#C49A45 45%,#F1DC9A 62%,#B88B3A 82%,#D9B868);box-shadow:inset 0 0 0 1px rgba(110,80,25,.55),0 3px 7px rgba(50,28,8,.3)}
