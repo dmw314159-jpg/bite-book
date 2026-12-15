@@ -877,12 +877,20 @@ async function exifDate(file){
   return null;
 }
 let bestPickCb=null;   // what to do with the next picture picked from the phone
-$("#bestPick").addEventListener("change",async e=>{
+// bestPicWork: the picture still being read and shrunk (a second or two for a full-size photo). Save waits for it,
+// so tapping Save right after picking never drops the picture (found building Shop Book, fixed here 2026-12-14).
+let bestPicWork=null;
+$("#bestPick").addEventListener("change",e=>{
   const f=(e.target.files||[])[0];e.target.value="";if(!f||!bestPickCb)return;
+  const cb=bestPickCb;   // kept, so a sheet closed meanwhile just lets the picture go (its own isConnected check)
   toast("Reading the picture…");
-  try{const taken=await exifDate(f),blob=await shrinkPic(f);if(!blob)throw new Error("no picture");bestPickCb({id:newId(),blob,taken:taken||f.lastModified||Date.now(),hasDate:!!taken,added:Date.now()});}
-  catch(err){console.warn(err);toast("That didn't look like a picture");}
+  const job=(async()=>{
+    try{const taken=await exifDate(f),blob=await shrinkPic(f);if(!blob)throw new Error("no picture");cb({id:newId(),blob,taken:taken||f.lastModified||Date.now(),hasDate:!!taken,added:Date.now()});}
+    catch(err){console.warn(err);toast("That didn't look like a picture");}
+  })().finally(()=>{if(bestPicWork===job)bestPicWork=null;});
+  bestPicWork=job;
 });
+const bestPicsDone=async()=>{if(!bestPicWork)return;toast("Finishing the picture…");while(bestPicWork)await bestPicWork;};
 const ICON_CAM='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="6.5" width="18" height="13" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M8.5 6.5 10 4h4l1.5 2.5"/></svg>';
 const ICON_ADD='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
 const plaqueSize=f=>[pos(f.len)?`${f.len} in`:"",pos(f.wt)?`${f.wt} lb`:""].filter(Boolean).join(" · ");
@@ -990,6 +998,7 @@ function openTrophy(t){
     trophies=trophies.filter(x=>x!==t);dropPic(t.photo);closeBest();renderBests();toast("Taken off the wall (the picture is still in your Photos)");
   });
   sh.querySelector("#bSave").addEventListener("click",async()=>{
+    await bestPicsDone();
     const g=id=>sh.querySelector(id).value.trim(),len=g("#bLen"),wt=g("#bWt"),np=picNow(),ph=np||(t&&t.photo);
     if(!ph){toast("Add a picture first");return;}
     if(!pick){toast("Pick the fish");return;}
@@ -1029,6 +1038,7 @@ function openBest(sp){
     closeBest();renderBests();toast(l?"Back to your logged catch":"Entry removed");
   });
   sh.querySelector("#bSave").addEventListener("click",async()=>{
+    await bestPicsDone();
     const g=id=>sh.querySelector(id).value.trim(),len=g("#bLen"),wt=g("#bWt"),np=picNow();
     if(!len&&!wt){toast("Add a length or a weight");return;}
     if(!sizeOk(len,wt))return;
